@@ -4,8 +4,9 @@ An MCP server that lets Claude Desktop read and manage the calendars in the Mac'
 through Apple's EventKit. Whatever accounts Calendar.app has (iCloud, Google, Exchange, On My Mac),
 Claude sees.
 
-- **Local only.** No network connections, no files read or written, no shell commands. It talks
-  to EventKit and to Claude over stdin/stdout, and nothing else.
+- **Local only, and macOS enforces it.** The release binary runs in Apple's App Sandbox with one
+  permission: calendars. The kernel blocks network access and blocks reading or writing your files,
+  even if the code tried. `scripts/verify-sandbox.sh` proves this on each build.
 - **No dependencies.** Foundation and EventKit only, so there is no third-party code to trust.
 - **Can't contact anyone.** It does not add attendees or send invitations. One caveat: deleting
   an event that *already* has other attendees may make the calendar service notify them, and the
@@ -19,14 +20,21 @@ unsafe behaviour, but did find several bugs that would make edits land on the wr
 
 ## Install (Claude Desktop)
 
-1. Get `eventkit-mcp-<version>.mcpb` (built below, or handed to you).
+Requires an Apple silicon Mac (M1 or later) on macOS 13 Ventura or later.
+
+1. Open the **[latest release](https://github.com/VegasNative/eventkit-mcp/releases/latest)** while
+   signed into GitHub and download `eventkit-mcp-<version>.mcpb`.
 2. Double-click it. Claude Desktop opens and offers to install the extension: accept.
 3. Ask Claude something like "what's on my calendar this week?". The first time, macOS asks
    whether **Claude** may access your calendars. Choose **Full Access**: "Add Events Only" can't
    read anything.
 
 If you said no, or chose Add Events Only: System Settings → Privacy & Security → Calendars →
-Claude → Full Access, then quit and reopen Claude.
+Claude → Full Access, then quit and reopen Claude. (macOS may list it as **EventKit MCP** rather
+than Claude. Either way, Full Access.)
+
+**Updating:** download the newer `.mcpb` from the same page and double-click it. It does not
+update itself, on purpose: a new version should only arrive after someone has tested it.
 
 **If macOS blocks the binary** ("can't be opened" or "unidentified developer"), that is because
 it is ad-hoc signed, not notarized. The file was downloaded or AirDropped, so it carries a
@@ -71,13 +79,38 @@ in the listing), or `all` for the whole series. The server refuses to guess.
 
 ## Build
 
-Needs the Xcode command line tools (Swift 5.9 or later). Runs on macOS 13 or later.
+Needs the Xcode command line tools (Swift 5.9 or later).
 
 ```bash
 swift test                     # 34 tests, none touch your real calendar
-swift build -c release         # .build/release/eventkit-mcp
-scripts/package-mcpb.sh        # tests, universal build, dist/eventkit-mcp-<version>.mcpb
+swift build -c release         # .build/release/eventkit-mcp (unsandboxed dev build)
+scripts/package-mcpb.sh        # tests, sandboxed arm64 build, sandbox check, dist/*.mcpb
+scripts/verify-sandbox.sh      # the sandbox check on its own
 ```
+
+The dev build from `swift build` is **not** sandboxed. Only the packaged binary is.
+
+## Release checklist
+
+Test every release in a separate macOS user account with no real accounts in it. That way
+nothing touches real calendars, and the install looks the same as on a fresh Mac.
+
+1. `scripts/package-mcpb.sh` passes (tests and sandbox check).
+2. Publish as a **pre-release** on GitHub, with the `.mcpb` attached.
+3. In the test account: download it in a browser, install it, grant access, then run through
+   the prompts below in Claude Desktop.
+4. Only then mark the release as latest.
+
+Prompts, against a test calendar holding a few one-off events and a weekly series:
+
+- "What's on my calendar this week?" (lists everything, with correct weekdays)
+- "Add lunch with Pat next Thursday at noon." (lands on the right day, one hour)
+- "Add a day off on Friday." (all-day, one day)
+- "Move just next week's [weekly event] to an hour later." (one occurrence; check that the
+  others did not move)
+- "Cancel [weekly event] from the week after next onwards." (earlier ones stay)
+- "Delete lunch with Pat." (Claude should confirm first)
+- Open Calendar.app and check it matches what Claude said.
 
 To bump the version, change it in `Resources/Info.plist`, `mcpb/manifest.json` and
 `MCPServer.version` (the packaging script checks the first two match).

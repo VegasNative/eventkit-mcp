@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds a universal (Apple silicon + Intel) release binary and wraps it as a
-# Claude Desktop extension: dist/eventkit-mcp-<version>.mcpb
+# Builds the Apple silicon release binary, signs it into the App Sandbox
+# (calendars only: no network, no files), verifies the sandbox holds, and wraps
+# it as a Claude Desktop extension: dist/eventkit-mcp-<version>.mcpb
 #
 # A .mcpb is a zip with manifest.json at its root. Built here with plain `zip`
 # so packaging needs nothing beyond the Xcode command line tools.
@@ -13,21 +14,31 @@ if [[ "$version" != "$manifest_version" ]]; then
     echo "Version mismatch: Info.plist says $version, mcpb/manifest.json says $manifest_version" >&2
     exit 1
 fi
+server_version=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/EventKitMCPCore/Server.swift)
+if [[ "$version" != "$server_version" ]]; then
+    echo "Version mismatch: Info.plist says $version, MCPServer.version says $server_version" >&2
+    exit 1
+fi
 
 echo "Testing..."
 swift test >/dev/null 2>&1 || { echo "Tests failed; run swift test" >&2; exit 1; }
 
-echo "Building universal release binary..."
-flags=(-c release --arch arm64 --arch x86_64)
+echo "Building release binary (Apple silicon)..."
+flags=(-c release --arch arm64)
 if ! build_log=$(swift build "${flags[@]}" 2>&1); then echo "$build_log" >&2; exit 1; fi
 bin="$(swift build "${flags[@]}" --show-bin-path)/eventkit-mcp"
 [[ -x "$bin" ]] || { echo "Build failed: no $bin" >&2; exit 1; }
 lipo -info "$bin"
 
-# Ad-hoc signature: required to run on Apple silicon, and keeps the binary's
-# identity stable for macOS privacy prompts. Not notarized (no paid developer
+# Ad-hoc signature with the sandbox entitlements. Ad-hoc is enough for both:
+# Apple silicon needs some signature to run, and the kernel enforces App
+# Sandbox entitlements on ad-hoc code. Not notarized (no paid developer
 # account), which is why the README has an install note about Gatekeeper.
-codesign --force --sign - --identifier io.github.vegasnative.eventkit-mcp "$bin"
+codesign --force --sign - --identifier io.github.vegasnative.eventkit-mcp \
+    --entitlements mcpb/eventkit-mcp.entitlements "$bin"
+
+echo "Verifying the sandbox..."
+scripts/verify-sandbox.sh "$bin" | tail -2
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
