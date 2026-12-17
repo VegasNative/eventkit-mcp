@@ -92,28 +92,20 @@ The dev build from `swift build` is **not** sandboxed. Only the packaged binary 
 
 ## Release checklist
 
-Test every release in a separate macOS user account with no real accounts in it. That way
-nothing touches real calendars, and the install looks the same as on a fresh Mac.
-
-1. `scripts/package-mcpb.sh` passes (tests and sandbox check).
-2. Publish as a **pre-release** on GitHub, with the `.mcpb` attached.
-3. In the test account: download it in a browser, install it, grant access, then run through
-   the prompts below in Claude Desktop.
-4. Only then mark the release as latest.
-
-Prompts, against a test calendar holding a few one-off events and a weekly series:
-
-- "What's on my calendar this week?" (lists everything, with correct weekdays)
-- "Add lunch with Pat next Thursday at noon." (lands on the right day, one hour)
-- "Add a day off on Friday." (all-day, one day)
-- "Move just next week's [weekly event] to an hour later." (one occurrence; check that the
-  others did not move)
-- "Cancel [weekly event] from the week after next onwards." (earlier ones stay)
-- "Delete lunch with Pat." (Claude should confirm first)
-- Open Calendar.app and check it matches what Claude said.
-
-To bump the version, change it in `Resources/Info.plist`, `mcpb/manifest.json` and
-`MCPServer.version` (the packaging script checks the first two match).
+1. `scripts/package-mcpb.sh`: unit tests, sandboxed build, sandbox check.
+2. `scripts/vm-test.sh`: the live test, in a disposable headless macOS VM (about 35 seconds).
+   It checks the exact `.mcpb`, against real EventKit: creating events, a one-day all-day
+   event, ranges that include their last day, a weekly series, moving *one* occurrence and
+   checking the rest stayed put, cancelling from an occurrence on, search, delete, and
+   rejection of bad input. Every result is checked in EventKit directly, not taken from the
+   server's replies. One-time setup is in the script's header.
+3. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
+4. Once per release with a visible change, check by hand what the scripts can't: double-click
+   install in Claude Desktop, any Gatekeeper prompt, the calendar permission prompt, and a few
+   real requests ("what's on Thursday", "move just next week's yoga to 6", "delete lunch with
+   Pat", which should prompt a confirmation). Use a VM window (`tart run <vm>`) or a spare
+   account, not your own calendars.
+5. Mark the release as latest.
 
 ## Layout
 
@@ -124,3 +116,6 @@ To bump the version, change it in `Resources/Info.plist`, `mcpb/manifest.json` a
 - `Sources/EventKitMCPCore/StdioMessageCodec.swift`: message framing, unchanged from upstream
 - `Sources/eventkit-mcp/main.swift`: entry point
 - `mcpb/manifest.json`: Claude Desktop extension manifest
+- `mcpb/eventkit-mcp.entitlements`: the sandbox: calendars, nothing else
+- `scripts/live-test/LiveTest.swift`: the live end-to-end test (run it only in a VM)
+- `scripts/vm-test.sh`, `scripts/verify-sandbox.sh`, `scripts/package-mcpb.sh`: see above

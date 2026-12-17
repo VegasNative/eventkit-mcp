@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apple silicon only. The Intel build was dropped because it could not be tested.
 - README: install from the GitHub release page, a section on updating, and a release checklist.
 
+### Added
+- `scripts/vm-test.sh` and `scripts/live-test/`: a live end-to-end test in a disposable headless
+  Tart VM. 2.1.0 passes all 26 checks on macOS 26.6.2.
+
 ## [2.0.0] - 2026-12-17
 
 Fork of alexchambers/calendar-mcp at 615a8e7, reviewed and reworked.
