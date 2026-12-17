@@ -3,16 +3,16 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.alexchambers.calendar-mcp</string>
+    <string>io.github.vegasnative.eventkit-mcp</string>
     <key>CFBundleName</key>
-    <string>Calendar MCP Server</string>
+    <string>EventKit MCP</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>1.0.0</string>
+    <string>2.0.0</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Calendar MCP Server needs access to your calendars to provide calendar functionality to AI assistants.</string>
+    <string>Lets Claude read and manage your calendar events.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Calendar MCP Server needs full access to read and modify your calendar events.</string>
-    <key>com.apple.security.personal-information.calendars</key>
-    <true/>
+    <string>Lets Claude read and manage your calendar events.</string>
 </dict>
 </plist>

@@ -1,0 +1,30 @@
+{
+  "manifest_version": "0.3",
+  "name": "eventkit-mcp",
+  "display_name": "Mac Calendar",
+  "version": "2.0.0",
+  "description": "Read and manage the calendars in the Mac's Calendar app (iCloud, Google, Exchange and local) through macOS EventKit.",
+  "long_description": "Runs entirely on this Mac. It talks to the Calendar app's data through Apple's EventKit, opens no network connections, and cannot invite people or send email. The first time Claude uses it, macOS asks whether Claude may access your calendars: choose Full Access.",
+  "author": { "name": "VegasNative" },
+  "license": "MIT",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/eventkit-mcp",
+    "mcp_config": {
+      "command": "${__dirname}/server/eventkit-mcp",
+      "args": [],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "calendar_list_calendars", "description": "List calendars" },
+    { "name": "calendar_list_events", "description": "List events in a date range" },
+    { "name": "calendar_search_events", "description": "Search events by text" },
+    { "name": "calendar_get_event", "description": "Get one event's details" },
+    { "name": "calendar_create_event", "description": "Create an event" },
+    { "name": "calendar_update_event", "description": "Change an event" },
+    { "name": "calendar_delete_event", "description": "Delete an event" }
+  ],
+  "tools_generated": false,
+  "compatibility": { "platforms": ["darwin"] }
+}

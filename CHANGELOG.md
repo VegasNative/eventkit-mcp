@@ -5,12 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-17
+
+Fork of alexchambers/calendar-mcp at 615a8e7, reviewed and reworked.
+
+### Fixed
+- `calendar_list_events` now returns each event's id, so listed events can be edited.
+- Date-only ranges include the whole end day (a range ending 12-19 used to stop at 12-19 00:00).
+- One-day all-day events can be created (start == end was rejected).
+- Editing or deleting one occurrence of a repeating event no longer hits the first occurrence of the series.
+  Repeating events now require an explicit `span` (this, future, all) and `occurrenceStart`.
+- Invalid input (unknown recurrence frequency, wrong types) is an error instead of being ignored.
+- Tool failures are returned with `isError: true` instead of as successful results.
+- "Add Events Only" calendar access is reported as such instead of returning empty reads.
+- Notifications never receive replies, per JSON-RPC; `ping` is supported.
+- Edits made in Calendar.app between calls are picked up.
 
 ### Added
-- Initial public release preparation
-- Comprehensive GitHub repository structure
-- Contributing guidelines and issue templates
+- Times shown as ISO 8601 with the local offset and the weekday; ISO input with an offset is accepted.
+- Timed events default to one hour; moving only the start keeps an event's length.
+- `alertMinutesBefore`, moving events between calendars, clearing fields, removing repetition.
+- `calendarIds` filter on list and search; results capped at 300 per call.
+- MCP tool annotations (read-only / destructive hints) so clients can ask before deleting.
+- Claude Desktop extension packaging (`scripts/package-mcpb.sh`), universal binary.
+- Info.plist embedded in the binary.
+
+### Changed
+- Split into a library (`EventKitMCPCore`) and a thin executable (`eventkit-mcp`); 34 tests.
+- Removed upstream CI, issue templates, release script and contributing guide.
 
 ## [1.0.0] - 2025-08-03
 
