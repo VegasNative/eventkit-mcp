@@ -106,7 +106,7 @@ extension CalendarTools {
         [
             "name": "calendar_delete_event",
             "title": "Delete event",
-            "description": "Deletes an event. For a repeating event, span is required, and occurrenceStart too unless span is all. If the event has other attendees, the calendar service may notify them, so confirm with the user first.",
+            "description": "Deletes an event. For a repeating event, span is required, and occurrenceStart too unless span is all. Before deleting more than one event or occurrence, or a repeating series from a date on (span future or all), list exactly what would be deleted and ask the user to confirm, and delete nothing until they do. That holds even when the request itself was broad, such as \"clear my week\". A single event or occurrence the user names can be deleted without asking, unless it has other attendees: the calendar service may notify them, so confirm first.",
             "inputSchema": schema(["eventId": eventId, "occurrenceStart": occurrenceStart, "span": span], required: ["eventId"]),
             "annotations": annotations(readOnly: false, destructive: true),
         ],

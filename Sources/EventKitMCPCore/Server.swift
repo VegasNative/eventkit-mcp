@@ -21,7 +21,7 @@ public protocol ToolProvider {
 /// A minimal MCP server over stdio: JSON-RPC 2.0, tools only.
 public final class MCPServer {
     public static let name = "eventkit-mcp"
-    public static let version = "2.1.0"
+    public static let version = "2.1.1"
     /// Newest first. We answer with the client's version when we know it.
     public static let supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 

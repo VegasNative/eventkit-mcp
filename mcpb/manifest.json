@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "eventkit-mcp",
   "display_name": "Mac Calendar",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Read and manage the calendars in the Mac's Calendar app (iCloud, Google, Exchange and local) through macOS EventKit.",
   "long_description": "Runs entirely on this Mac, inside the macOS App Sandbox with calendar access only, so macOS blocks it from the network and from your files. It cannot invite people or send email. The first time Claude uses it, macOS asks whether Claude may access your calendars: choose Full Access.",
   "author": { "name": "VegasNative" },
