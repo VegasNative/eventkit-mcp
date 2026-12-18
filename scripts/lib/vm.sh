@@ -24,7 +24,9 @@ vm_cleanup() {
 # install is what gets tested, sandbox signature included.
 vm_extract_server() {
     local mcpb="$1"
-    unzip -q "$mcpb" server/eventkit-mcp -d "$work"
+    unzip -q "$mcpb" "server/*" -d "$work"
+    # The packaged name has a space ("EventKit MCP"); keep a plain copy for the VM.
+    mv "$work/server/EventKit MCP" "$work/server/eventkit-mcp"
     codesign -d --entitlements - "$work/server/eventkit-mcp" 2>/dev/null | grep -q app-sandbox \
         || { echo "FAIL: the packaged binary is not sandboxed" >&2; exit 1; }
 }

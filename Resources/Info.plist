@@ -7,9 +7,9 @@
     <key>CFBundleName</key>
     <string>EventKit MCP</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.2.0</string>
+    <string>2.2.1</string>
     <key>CFBundleVersion</key>
-    <string>2.2.0</string>
+    <string>2.2.1</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Lets Claude read and manage your calendar events.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>

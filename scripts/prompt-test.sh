@@ -61,15 +61,31 @@ swiftc -O scripts/prompt-test/Fixture.swift -o "$work/fixture" 2>/dev/null
 
 # Claude Code is too big (~330 MB) to send through the guest agent, so its
 # folder is shared read-only for the copy.
+# Newer Claude Code installs as an app bundle (.../claude.app/Contents/MacOS/
+# claude). Its signature covers the whole bundle, so copying the inner file
+# alone gets it killed on launch: copy the bundle and run it in place.
 mkdir -p "$work/share"
-cp "$claude_bin" "$work/share/claude"
+if [[ "$claude_bin" == */Contents/MacOS/* ]]; then
+    ditto "${claude_bin%/Contents/MacOS/*}" "$work/share/claude.app"
+    claude_rel="claude.app/Contents/MacOS/$(basename "$claude_bin")"
+else
+    cp "$claude_bin" "$work/share/claude"
+    claude_rel="claude"
+fi
 vm_boot "--dir=share:$work/share:ro"
-vm_send "$work/server/eventkit-mcp" /Users/admin/ek/eventkit-mcp
+# Same file name as in the package, space included, so the launch path is tested too.
+vm_send "$work/server/eventkit-mcp" "/Users/admin/ek/EventKit MCP"
 vm_send "$work/fixture" /Users/admin/ek/fixture
 vm_send scripts/prompt-test/run-in-vm.sh /Users/admin/ek/run-in-vm.sh
 echo "Copying Claude Code into the VM..."
-tart exec "$vm" sh -c 'for _ in $(seq 1 20); do [ -f "/Volumes/My Shared Files/share/claude" ] && break; sleep 1; done
-    cp "/Volumes/My Shared Files/share/claude" /Users/admin/ek/claude && chmod 755 /Users/admin/ek/claude'
+tart exec "$vm" sh -c "
+    src='/Volumes/My Shared Files/share'
+    for _ in \$(seq 1 20); do [ -e \"\$src/$claude_rel\" ] && break; sleep 1; done
+    if [ '$claude_rel' = claude ]; then
+        cp \"\$src/claude\" /Users/admin/ek/claude && chmod 755 /Users/admin/ek/claude
+    else
+        ditto \"\$src/claude.app\" /Users/admin/ek/claude.app && ln -sf '/Users/admin/ek/$claude_rel' /Users/admin/ek/claude
+    fi"
 vm_grant_calendar
 
 echo "Running ${#scenarios[@]} scenarios (each is a real Claude session; a minute or so apiece)..."

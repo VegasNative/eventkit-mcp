@@ -50,11 +50,15 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/server" dist
 cp mcpb/manifest.json "$stage/"
 cp LICENSE "$stage/"
-cp "$bin" "$stage/server/eventkit-mcp"
-chmod 755 "$stage/server/eventkit-mcp"
+# The file name is what macOS shows in the calendar permission prompt
+# ("EventKit MCP" would like full access to your Calendar), so it is the
+# friendly name, not the build product's.
+cp "$bin" "$stage/server/EventKit MCP"
+chmod 755 "$stage/server/EventKit MCP"
+cp mcpb/icon.png "$stage/"
 
 out="dist/eventkit-mcp-$version.mcpb"
 rm -f "$out"
-(cd "$stage" && zip -qrX "$OLDPWD/$out" manifest.json LICENSE server)
+(cd "$stage" && zip -qrX "$OLDPWD/$out" manifest.json icon.png LICENSE server)
 echo "Wrote $out ($(du -h "$out" | cut -f1))"
 shasum -a 256 "$out"

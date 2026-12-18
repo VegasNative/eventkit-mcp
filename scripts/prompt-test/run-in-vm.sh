@@ -13,7 +13,7 @@ model="$1"; shift
 ek=/Users/admin/ek
 mkdir -p "$ek/work"
 cat > "$ek/work/mcp.json" <<EOF
-{"mcpServers": {"calendar": {"command": "$ek/eventkit-mcp", "args": []}}}
+{"mcpServers": {"calendar": {"command": "$ek/EventKit MCP", "args": []}}}
 EOF
 
 failed=""

@@ -21,7 +21,7 @@ public protocol ToolProvider {
 /// A minimal MCP server over stdio: JSON-RPC 2.0, tools only.
 public final class MCPServer {
     public static let name = "eventkit-mcp"
-    public static let version = "2.2.0"
+    public static let version = "2.2.1"
     /// Newest first. We answer with the client's version when we know it.
     // 2025-03-26 is left out on purpose: it is the one version that requires
     // JSON-RPC batches, which this server doesn't take.

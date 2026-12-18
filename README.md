@@ -24,21 +24,26 @@ Requires an Apple silicon Mac (M1 or later) on macOS 13 Ventura or later.
 
 1. Open the **[latest release](https://github.com/VegasNative/eventkit-mcp/releases/latest)** and
    download `eventkit-mcp-<version>.mcpb`.
-2. Double-click it. Claude Desktop opens and offers to install the extension: accept.
-3. Ask Claude something like "what's on my calendar this week?". The first time, macOS asks
-   whether **Claude** may access your calendars. Choose **Full Access**: "Add Events Only" can't
-   read anything.
+2. Double-click it. Claude Desktop opens and offers to install **EventKit MCP**: click Install,
+   then Install again to confirm.
 
-If you said no, or chose Add Events Only: System Settings → Privacy & Security → Calendars →
-Claude → Full Access, then quit and reopen Claude. (macOS may list it as **EventKit MCP** rather
-than Claude. Either way, Full Access.)
+   Claude Desktop shows a red warning that installing "will grant this extension access to
+   everything on your computer" and that the developer is unverified. It says that about every
+   extension from outside its own directory. This one runs in Apple's App Sandbox with calendar
+   access only, so macOS itself stops it from touching anything else (see the top of this page).
+3. Ask Claude something like "what's on my calendar this week?". The first time, macOS asks:
+   **"EventKit MCP" would like full access to your Calendar.** Choose **Allow Full Access**.
+
+If you chose Don't Allow: System Settings → Privacy & Security → Calendars → **EventKit MCP** →
+on, then quit and reopen Claude.
 
 **Updating:** download the newer `.mcpb` from the same page and double-click it. It does not
 update itself, on purpose: a new version should only arrive after someone has tested it.
 
-**If macOS blocks the binary** ("can't be opened" or "unidentified developer"), that is because
-it is ad-hoc signed, not notarized. The file was downloaded, so it carries a
-quarantine flag. Clear it on the `.mcpb` before installing:
+**If macOS blocks the server** ("can't be opened" or "unidentified developer"): it is ad-hoc
+signed, not notarized. In testing on macOS 26 this didn't happen, because Claude Desktop doesn't
+pass the download's quarantine flag on when it unpacks the extension. If it does happen to you,
+clear the flag on the `.mcpb` and install again:
 
 ```bash
 xattr -d com.apple.quarantine ~/Downloads/eventkit-mcp-*.mcpb
@@ -117,12 +122,12 @@ occurrence shifts by the same amount.
 ## Troubleshooting
 
 **Claude says it has no calendar access.** System Settings → Privacy & Security → Calendars:
-set Claude (or **EventKit MCP**) to **Full Access**, then quit and reopen Claude. "Add Events
-Only" counts as no access, because it can't read anything. If neither name is in the list,
-ask Claude a calendar question once, so that macOS asks.
+turn **EventKit MCP** on, with **Full Access**, then quit and reopen Claude. "Add Events Only"
+counts as no access, because it can't read anything. If it isn't in the list, ask Claude a
+calendar question once, so that macOS asks.
 
 **Claude doesn't seem to have the calendar tools.** Claude Desktop → Settings → Extensions:
-check that **Mac Calendar** is installed and turned on, then quit and reopen Claude. If it is
+check that **EventKit MCP** is installed and turned on, then quit and reopen Claude. If it is
 on but failing, the cause is usually that macOS blocked the binary (see the quarantine note
 under Install).
 
@@ -188,6 +193,8 @@ change; it runs the tests and the sandbox check.
 - `Sources/EventKitMCPCore/StdioMessageCodec.swift`: message framing, unchanged from upstream
 - `Sources/eventkit-mcp/main.swift`: entry point
 - `mcpb/manifest.json`: Claude Desktop extension manifest
+- `mcpb/icon.png`: the extension's icon, drawn by `scripts/make-icon.swift` (original artwork,
+  deliberately not Apple's Calendar icon)
 - `mcpb/eventkit-mcp.entitlements`: the sandbox: calendars, nothing else
 - `scripts/live-test/LiveTest.swift`: the live end-to-end test (run it only in a VM)
 - `scripts/prompt-test/Fixture.swift`, `scripts/prompt-test/run-in-vm.sh`: the prompt test's seeded
