@@ -99,13 +99,21 @@ The dev build from `swift build` is **not** sandboxed. Only the packaged binary 
    checking the rest stayed put, cancelling from an occurrence on, search, delete, and
    rejection of bad input. Every result is checked in EventKit directly, not taken from the
    server's replies. One-time setup is in the script's header.
-3. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
-4. Once per release with a visible change, check by hand what the scripts can't: double-click
+3. `scripts/prompt-test.sh` (optional, uses real Claude usage): Claude Code, headless in a
+   disposable VM, gets plain requests the way a person would type them ("move my dentist
+   appointment to Tuesday at 2pm", "take just that one yoga session off") against a seeded
+   calendar, and the results are checked in EventKit. This catches Claude picking the wrong
+   event, occurrence or scope, which the live test cannot. It needs a token from
+   `claude setup-token`, read from 1Password (`EK_CLAUDE_TOKEN_REF`); see the script's header.
+   About two minutes for seven scenarios. Claude Code stands in for Claude Desktop, so this
+   narrows step 5 but does not replace it.
+4. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
+5. Once per release with a visible change, check by hand what the scripts can't: double-click
    install in Claude Desktop, any Gatekeeper prompt, the calendar permission prompt, and a few
    real requests ("what's on Thursday", "move just next week's yoga to 6", "delete lunch with
    Pat", which should prompt a confirmation). Use a VM window (`tart run <vm>`) or a spare
    account, not your own calendars.
-5. Mark the release as latest.
+6. Mark the release as latest.
 
 ## Layout
 
@@ -118,4 +126,8 @@ The dev build from `swift build` is **not** sandboxed. Only the packaged binary 
 - `mcpb/manifest.json`: Claude Desktop extension manifest
 - `mcpb/eventkit-mcp.entitlements`: the sandbox: calendars, nothing else
 - `scripts/live-test/LiveTest.swift`: the live end-to-end test (run it only in a VM)
-- `scripts/vm-test.sh`, `scripts/verify-sandbox.sh`, `scripts/package-mcpb.sh`: see above
+- `scripts/prompt-test/Fixture.swift`, `scripts/prompt-test/run-in-vm.sh`: the prompt test's seeded
+  calendar, checks and in-VM runner
+- `scripts/lib/vm.sh`: shared VM setup for both VM tests
+- `scripts/vm-test.sh`, `scripts/prompt-test.sh`, `scripts/verify-sandbox.sh`,
+  `scripts/package-mcpb.sh`: see above

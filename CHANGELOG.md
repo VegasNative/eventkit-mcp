@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `scripts/prompt-test.sh`: Claude Code in a disposable VM handles seven plain-language requests
+  against a seeded calendar, and the outcomes are checked in EventKit. First run 2026-12-17 on
+  2.1.0 with Sonnet 5.5: reading, moving, skipping one occurrence, adding, changing a series from
+  a date, and cancelling were all correct. "Clear my calendar for the week of ..." deleted that
+  week's six occurrences (correctly scoped) without asking first. Whether bulk deletes should need a confirmation is not yet decided, so that
+  scenario currently fails.
+- `scripts/lib/vm.sh`: VM setup shared by both VM tests.
+
 ## [2.1.0] - 2026-12-17
 
 ### Changed
