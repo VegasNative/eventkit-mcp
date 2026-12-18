@@ -163,7 +163,7 @@ public final class CalendarTools: ToolProvider {
         if let notes = event.notes, !notes.isEmpty { out += "  notes: \(notes)\n" }
         if let url = event.url { out += "  url: \(url.absoluteString)\n" }
         if let rules = event.recurrenceRules, !rules.isEmpty {
-            out += "  repeats: \(rules.map(describe).joined(separator: "; "))\n"
+            out += "  repeat rule: \(rules.map(describe).joined(separator: "; "))\n"
         }
         if let alarms = event.alarms, !alarms.isEmpty {
             let parts = alarms.map { alarm -> String in

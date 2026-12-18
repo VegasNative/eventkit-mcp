@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.2] - 2026-12-18
+
+### Changed
+- In event details, the repeat pattern is labelled `repeat rule:`, so it is no longer a second
+  `repeats:` line. Found by Claude itself while checking a clean install.
+- The live test now proves that notes, alerts and the repeat rule come back in event details.
+- README: quit and reopen Claude after updating; open conversations keep the old version.
+
 ## [2.2.1] - 2026-12-18
 
 ### Changed
@@ -156,7 +164,8 @@ Fork of alexchambers/calendar-mcp at 615a8e7, reviewed and reworked.
 - Troubleshooting guide
 - Architecture overview
 
-[Unreleased]: https://github.com/VegasNative/eventkit-mcp/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/VegasNative/eventkit-mcp/compare/v2.2.2...HEAD
+[2.2.2]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.2
 [2.2.1]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.1
 [2.2.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.0
 [2.1.1]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.1.1

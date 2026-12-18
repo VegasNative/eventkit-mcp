@@ -274,6 +274,19 @@ do {
     check(!delErr, "delete")
     check(events(in: testCal, from: day(1), to: day(2)).filter { $0.title == "Lunch with Kenzie" }.isEmpty, "gone from EventKit")
 
+    print("Details include notes, alerts and the repeat rule")
+    let (detailed, detailedErr) = try server.call("calendar_create_event", [
+        "title": "Piano lesson", "startDate": fmtTime.string(from: day(4, 16)), "calendarId": calId,
+        "notes": "Bring the Chopin book", "alertMinutesBefore": [30],
+        "recurrenceFrequency": "weekly", "recurrenceCount": 2,
+    ])
+    check(!detailedErr, "create with notes, an alert and a repeat")
+    let (details, _) = try server.call("calendar_get_event", ["eventId": eventIds(detailed).first ?? ""])
+    check(details.contains("notes: Bring the Chopin book"), "notes are shown")
+    check(details.contains("alerts: 30 min before"), "the alert is shown")
+    check(details.contains("repeat rule: every week, 2 times"), "the repeat rule has its own label")
+    check(details.components(separatedBy: "repeats:").count == 2, "and 'repeats:' appears once")
+
     print("Every reply names the time zone it uses")
     check(created.hasPrefix("Times are in "), "reply starts with the zone: \(created.prefix(50))")
 

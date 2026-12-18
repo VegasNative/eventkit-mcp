@@ -37,8 +37,10 @@ Requires an Apple silicon Mac (M1 or later) on macOS 13 Ventura or later.
 If you chose Don't Allow: System Settings → Privacy & Security → Calendars → **EventKit MCP** →
 on, then quit and reopen Claude.
 
-**Updating:** download the newer `.mcpb` from the same page and double-click it. It does not
-update itself, on purpose: a new version should only arrive after someone has tested it.
+**Updating:** download the newer `.mcpb` from the same page and double-click it, then quit and
+reopen Claude: conversations that were already open keep using the old version until you do.
+It does not update itself, on purpose: a new version should only arrive after someone has tested
+it.
 
 **If macOS blocks the server** ("can't be opened" or "unidentified developer"): it is ad-hoc
 signed, not notarized. In testing on macOS 26 this didn't happen, because Claude Desktop doesn't
