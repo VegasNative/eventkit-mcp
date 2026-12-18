@@ -129,9 +129,11 @@ final class Server {
 
 /// Every "eventId: X" in a reply, in order.
 func eventIds(_ text: String) -> [String] {
+    // Works for both formats: "  eventId: X" (full) and "... · eventId: X · ..." (compact).
     text.split(separator: "\n").compactMap { line in
-        let t = line.trimmingCharacters(in: .whitespaces)
-        return t.hasPrefix("eventId: ") ? String(t.dropFirst("eventId: ".count)) : nil
+        guard let r = line.range(of: "eventId: ") else { return nil }
+        let rest = line[r.upperBound...]
+        return String(rest.components(separatedBy: " · ")[0]).trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -286,6 +288,54 @@ do {
     check(details.contains("alerts: 30 min before"), "the alert is shown")
     check(details.contains("repeat rule: every week, 2 times"), "the repeat rule has its own label")
     check(details.components(separatedBy: "repeats:").count == 2, "and 'repeats:' appears once")
+
+    print("Google-style HTML notes come back as plain text")
+    let html = "<p>Join the call:<br><a href=\"https://example.com/j/123\">https://example.com/j/123</a></p><p>Agenda &amp; notes: <b>Q1 plans</b></p><ul><li>Budget</li><li>Hiring</li></ul>"
+    let (htmlMade, _) = try server.call("calendar_create_event", [
+        "title": "Planning sync", "startDate": fmtTime.string(from: day(4, 11)), "calendarId": calId, "notes": html,
+    ])
+    let (htmlDetails, _) = try server.call("calendar_get_event", ["eventId": eventIds(htmlMade).first ?? ""])
+    check(htmlDetails.contains("Agenda & notes: Q1 plans") && htmlDetails.contains("- Budget")
+          && htmlDetails.contains("https://example.com/j/123"), "readable text, link kept")
+    check(!htmlDetails.contains("<p>") && !htmlDetails.contains("&amp;") && !htmlDetails.contains("<b>"), "no tags or entities left")
+    let (htmlFound, _) = try server.call("calendar_search_events", ["query": "agenda & notes", "calendarIds": [calId]])
+    check(htmlFound.contains("Planning sync"), "search matches the plain text, not the HTML")
+    let stored = events(in: testCal, from: day(4), to: day(5)).first { $0.title == "Planning sync" }
+    check(stored?.notes == html, "the stored notes are untouched")
+
+    print("Lists are compact and limited")
+    for i in 0..<120 {
+        let e = EKEvent(eventStore: store)
+        e.calendar = testCal
+        e.title = "Filler \(i)"
+        e.startDate = day(50 + i % 30, 8 + i % 10)
+        e.endDate = e.startDate.addingTimeInterval(1800)
+        e.notes = String(repeating: "Long notes stay out of listings. ", count: 20)
+        try store.save(e, span: .thisEvent, commit: false)
+    }
+    try store.commit()
+    let (bulk, _) = try server.call("calendar_list_events", [
+        "startDate": fmtDay.string(from: day(50)), "endDate": fmtDay.string(from: day(80)), "calendarIds": [calId],
+    ])
+    let bulkLines = bulk.split(separator: "\n").filter { $0.contains(" Filler ") }
+    check(bulkLines.count == 100, "default limit: 100 shown (got \(bulkLines.count))")
+    check(bulk.contains("20 more not shown"), "and it says how many more there are")
+    check(bulkLines.allSatisfy { $0.contains("eventId: ") && $0.contains(":") && $0.hasPrefix("- ") },
+          "one line per event: time, title and eventId together")
+    check(!bulk.contains("\n  when: "), "not the long format")
+    check(bulk.utf8.count < 100 * 180, "compact: under 180 bytes an event (\(bulk.utf8.count / 100))")
+    check(!bulk.contains("Long notes"), "notes stay out of listings")
+    check(eventIds(bulk).count == 100, "every line carries its eventId")
+    let (all120, _) = try server.call("calendar_list_events", [
+        "startDate": fmtDay.string(from: day(50)), "endDate": fmtDay.string(from: day(80)), "calendarIds": [calId], "limit": 200,
+    ])
+    check(all120.split(separator: "\n").filter { $0.contains(" Filler ") }.count == 120, "limit raises it")
+    let (full3, _) = try server.call("calendar_list_events", [
+        "startDate": fmtDay.string(from: day(50)), "calendarIds": [calId], "format": "full", "limit": 3,
+    ])
+    check(full3.contains("  when: ") && full3.contains("  calendar: "), "format full still gives the long form")
+    let (_, badLimitErr) = try server.call("calendar_list_events", ["startDate": fmtDay.string(from: day(50)), "limit": 0])
+    check(badLimitErr, "limit 0 is refused")
 
     print("Every reply names the time zone it uses")
     check(created.hasPrefix("Times are in "), "reply starts with the zone: \(created.prefix(50))")

@@ -104,6 +104,16 @@ asks first. "Clear my week" will not empty your week without a yes.
 | `calendar_update_event` | Change only the fields given |
 | `calendar_delete_event` | Delete |
 
+**Lists are compact.** List and search return one line per event (time, title, calendar,
+location, `eventId`, and `occurrenceStart` for repeating events), at most 100 unless `limit` says
+otherwise (up to 500). `format: "full"` gives the longer form. Notes, alerts and attendees come
+from `calendar_get_event`, so a busy two-month calendar no longer fills Claude's context.
+
+**Notes come back as plain text.** Google invites store their description as HTML; the server
+turns it into readable text (links keep their address) and searches that text. The notes stored
+in your calendar are never changed. Notes are the event's own content, so whatever is in them,
+such as a meeting link with its password, is what Claude sees.
+
 Dates in are the Mac's local time unless a `timeZone` is given: `2026-12-17` or
 `2026-12-17 14:30`, or ISO 8601 with an offset. Dates out are ISO 8601 with the offset and the
 weekday, and every reply starts by naming the zone it uses. The server re-reads the Mac's time

@@ -9,6 +9,13 @@ extension CalendarTools {
         ["type": type, "description": description]
     }
 
+    private static let listing: [String: Any] = [
+        "limit": ["type": "integer", "minimum": 1, "maximum": CalendarTools.maxLimit,
+                  "description": "Most events to return. Default \(CalendarTools.defaultLimit)."],
+        "format": ["type": "string", "enum": ["compact", "full"],
+                   "description": "compact (default): one line per event with its eventId. full: several lines each. For one event's notes, alerts and attendees, use calendar_get_event."],
+    ]
+
     private static let dateHelp = "YYYY-MM-DD, or YYYY-MM-DD HH:MM (24-hour). Read as the Mac's local time unless timeZone is given."
 
     private static let eventId = prop("string", "The eventId from a list, search or get result.")
@@ -68,7 +75,7 @@ extension CalendarTools {
                 "endDate": prop("string", "Last day (inclusive) or moment. Defaults to startDate, so one date lists that whole day."),
                 "calendarIds": ["type": "array", "items": ["type": "string"], "description": "Only these calendars."],
                 "timeZone": prop("string", "Show times in this zone (region name, such as America/Chicago), and read startDate and endDate in it. Default: the Mac's."),
-            ], required: ["startDate"]),
+            ].merging(listing) { a, _ in a }, required: ["startDate"]),
             "annotations": annotations(readOnly: true, idempotent: true),
         ],
         [
@@ -81,13 +88,13 @@ extension CalendarTools {
                 "endDate": prop("string", "Optional range end, inclusive."),
                 "calendarIds": ["type": "array", "items": ["type": "string"], "description": "Only these calendars."],
                 "timeZone": prop("string", "Show times in this zone (region name). Default: the Mac's."),
-            ], required: ["query"]),
+            ].merging(listing) { a, _ in a }, required: ["query"]),
             "annotations": annotations(readOnly: true, idempotent: true),
         ],
         [
             "name": "calendar_get_event",
             "title": "Get event details",
-            "description": "Full details of one event: notes, repetition, alerts, attendees.",
+            "description": "Full details of one event: notes (as plain text, even when the invite used HTML), repetition, alerts, attendees.",
             "inputSchema": schema(["eventId": eventId, "occurrenceStart": occurrenceStart], required: ["eventId"]),
             "annotations": annotations(readOnly: true, idempotent: true),
         ],

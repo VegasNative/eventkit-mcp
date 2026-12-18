@@ -14,7 +14,10 @@ public final class CalendarTools: ToolProvider {
     /// Rebuilt at the start of every call, so a trip across time zones is
     /// picked up without restarting Claude.
     private var dates: DateCodec
-    private let maxResults = 300
+    /// Lists and searches return at most this many events unless `limit` says
+    /// otherwise; more would only fill Claude's context.
+    static let defaultLimit = 100
+    static let maxLimit = 500
 
     /// timeZone: pin the zone (for tests). nil: follow the Mac's own zone,
     /// re-read on every call, which is also what Calendar.app shows.
@@ -133,7 +136,7 @@ public final class CalendarTools: ToolProvider {
         if events.isEmpty {
             return "No events between \(dates.day(range.start)) and \(dates.day(range.end.addingTimeInterval(-1)))."
         }
-        return render(events, heading: "event(s)")
+        return try render(events, heading: "event(s)", a)
     }
 
     private func searchEvents(_ a: Args) throws -> String {
@@ -148,19 +151,23 @@ public final class CalendarTools: ToolProvider {
 
         let needle = query.lowercased()
         let matches = fetch(range, try a.calendars(in: store)).filter { e in
-            [e.title, e.location, e.notes].contains { ($0 ?? "").lowercased().contains(needle) }
+            [e.title, e.location, e.notes.map(HTMLText.plain)].contains { ($0 ?? "").lowercased().contains(needle) }
         }
         if matches.isEmpty {
             return "No events matching \"\(query)\" between \(dates.day(range.start)) and \(dates.day(range.end.addingTimeInterval(-1)))."
         }
-        return render(matches, heading: "event(s) matching \"\(query)\"")
+        return try render(matches, heading: "event(s) matching \"\(query)\"", a)
     }
 
     private func getEvent(_ a: Args) throws -> String {
         let found = try findEvent(a)
         let event = found.occurrence ?? found.base
         var out = summary(event)
-        if let notes = event.notes, !notes.isEmpty { out += "  notes: \(notes)\n" }
+        // Shown as plain text: Google invites put HTML in notes. Notes are the
+        // event's own content, so they can include things like meeting passwords.
+        if let notes = event.notes.map(HTMLText.plain), !notes.isEmpty {
+            out += "  notes: " + notes.replacingOccurrences(of: "\n", with: "\n    ") + "\n"
+        }
         if let url = event.url { out += "  url: \(url.absoluteString)\n" }
         if let rules = event.recurrenceRules, !rules.isEmpty {
             out += "  repeat rule: \(rules.map(describe).joined(separator: "; "))\n"
@@ -331,7 +338,12 @@ public final class CalendarTools: ToolProvider {
     /// had exactly that bug.
     private func findEvent(_ a: Args) throws -> Found {
         let id = try a.requiredString("eventId")
-        guard let base = store.event(withIdentifier: id) else {
+        // Google calendars give an occurrence that was changed on its own an id
+        // ending in "/RID=<n>". If that id doesn't resolve, fall back to the
+        // series' id, and let occurrenceStart pick the occurrence. Untested
+        // against a real Google account so far: no test account yet.
+        let seriesId = id.range(of: "/RID=").map { String(id[..<$0.lowerBound]) }
+        guard let base = store.event(withIdentifier: id) ?? seriesId.flatMap({ store.event(withIdentifier: $0) }) else {
             throw ToolError("No event with id \(id). It may have been deleted; list or search again.")
         }
         guard let occurrence = try a.date("occurrenceStart") else { return Found(base: base, occurrence: nil) }
@@ -410,13 +422,47 @@ public final class CalendarTools: ToolProvider {
 
     // MARK: - Rendering
 
-    private func render(_ events: [EKEvent], heading: String) -> String {
+    /// Compact by default: one line per event, which is all Claude needs to
+    /// answer "what's on Tuesday" or to pick an eventId; get_event has the rest.
+    /// A two-month list of a busy Google calendar came to ~62 KB in full form.
+    private func render(_ events: [EKEvent], heading: String, _ a: Args) throws -> String {
+        let limit = try a.int("limit") ?? Self.defaultLimit
+        guard (1...Self.maxLimit).contains(limit) else { throw ToolError("limit must be between 1 and \(Self.maxLimit).") }
+        let format = try a.string("format")?.lowercased() ?? "compact"
+        guard format == "compact" || format == "full" else { throw ToolError("format must be \"compact\" or \"full\".") }
+
         var out = "\(events.count) \(heading):\n"
-        for e in events.prefix(maxResults) { out += "\n" + summary(e) }
-        if events.count > maxResults {
-            out += "\n(\(events.count - maxResults) more not shown. Narrow the date range or the calendars.)\n"
+        if format == "full" {
+            for e in events.prefix(limit) { out += "\n" + summary(e) }
+        } else {
+            out += "\n"
+            for e in events.prefix(limit) { out += compactLine(e) + "\n" }
+        }
+        if events.count > limit {
+            out += "\n(\(events.count - limit) more not shown. Narrow the dates or calendars, or raise limit, up to \(Self.maxLimit).)\n"
         }
         return out
+    }
+
+    /// `- Tue 2026-12-22 14:00–15:00 Dentist (Dale) · Personal · @ Main St · eventId: X · occurrenceStart: Y`
+    private func compactLine(_ e: EKEvent) -> String {
+        var line = "- "
+        if e.isAllDay {
+            line += dates.describe(start: e.startDate, end: e.endDate, allDay: true)
+        } else {
+            let sameDay = dates.calendar.isDate(e.startDate, inSameDayAs: e.endDate)
+            line += "\(dates.weekday(e.startDate)) \(dates.day(e.startDate)) \(dates.hm(e.startDate))–"
+            line += sameDay ? dates.hm(e.endDate) : "\(dates.weekday(e.endDate)) \(dates.day(e.endDate)) \(dates.hm(e.endDate))"
+            if let tz = e.timeZone, tz.identifier != dates.timeZone.identifier {
+                let there = DateCodec(timeZone: tz)
+                line += " (\(there.hm(e.startDate)) \(tz.identifier))"
+            }
+        }
+        line += " \(e.title ?? "(untitled)") · \(e.calendar.title)"
+        if let loc = e.location, !loc.isEmpty { line += " · @ \(loc.count > 60 ? String(loc.prefix(57)) + "..." : loc)" }
+        line += " · eventId: \(e.eventIdentifier ?? "unknown")"
+        if e.hasRecurrenceRules || e.isDetached, let occ = e.occurrenceDate { line += " · occurrenceStart: \(dates.iso(occ))" }
+        return line
     }
 
     private func summary(_ e: EKEvent) -> String {

@@ -5,9 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-18
+
+### Changed
+- **Lists are compact.** List and search show one line per event, with `eventId` and
+  `occurrenceStart` labelled as the parameters they feed. They default to 100 events, with a
+  `limit` of up to 500 and a note saying how many more there are. `format: "full"` keeps the long
+  form. A two-month listing of a busy Google calendar had come to ~62 KB.
+- **Notes are plain text.** Google invites' HTML descriptions are converted for display and for
+  search. Links keep their address. Stored notes are never changed. A small dependency-free
+  converter, because Apple's HTML import pulls in WebKit.
 
 ### Added
+- Ids ending in `/RID=…`, which Google uses for an occurrence changed on its own, fall back to
+  the series id plus `occurrenceStart` if they don't resolve. Unverified against a real Google
+  account so far; mutant M18 is skipped until there is a test account.
+- Unit tests for the HTML converter (48 tests in all). Live-test checks for HTML notes, compact
+  listings, `limit` and `format`. Mutants M15–M18.
+
+
 - `scripts/mutation-check.py`: 14 mutants, each a known bug put back. First run 2026-12-18:
   - 12 killed;
   - one (M2, moved-occurrence lookup) can only be killed against a CalDAV account and is skipped
@@ -180,7 +196,8 @@ Fork of alexchambers/calendar-mcp at 615a8e7, reviewed and reworked.
 - Troubleshooting guide
 - Architecture overview
 
-[Unreleased]: https://github.com/VegasNative/eventkit-mcp/compare/v2.2.2...HEAD
+[Unreleased]: https://github.com/VegasNative/eventkit-mcp/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.3.0
 [2.2.2]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.2
 [2.2.1]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.1
 [2.2.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.0

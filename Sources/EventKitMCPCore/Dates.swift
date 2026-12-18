@@ -78,6 +78,11 @@ public struct DateCodec {
         "\(timeZone.identifier) (UTC\(formatter("xxx").string(from: Date())))"
     }
 
+    /// "14:30": time of day, 24-hour.
+    public func hm(_ d: Date) -> String {
+        formatter("HH:mm").string(from: d)
+    }
+
     public func weekday(_ d: Date) -> String {
         formatter("EEE").string(from: d)
     }

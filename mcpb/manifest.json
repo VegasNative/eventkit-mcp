@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "eventkit-mcp",
   "display_name": "EventKit MCP",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "Read and manage the calendars in the Mac's Calendar app (iCloud, Google, Exchange and local) through macOS EventKit. Apple silicon Macs only.",
   "long_description": "Runs entirely on this Mac, inside the macOS App Sandbox with calendar access only, so macOS blocks it from the network and from your files. It cannot invite anyone. Changing or deleting an event that already has other attendees may make your calendar service notify them, so Claude asks first. Requires an Apple silicon Mac (M1 or later); it will not start on Intel Macs. The first time Claude uses it, macOS asks whether \"EventKit MCP\" may have full access to your Calendar: choose Allow Full Access.",
   "author": { "name": "VegasNative" },
