@@ -171,13 +171,18 @@ The dev build from `swift build` is **not** sandboxed. Only the packaged binary 
    `claude setup-token`, read from 1Password (`EK_CLAUDE_TOKEN_REF`); see the script's header.
    About three minutes for eleven scenarios. Claude Code stands in for Claude Desktop, so this
    narrows step 5 but does not replace it.
-4. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
-5. Once per release with a visible change, check by hand what the scripts can't: double-click
+4. `scripts/mutation-check.py` (after a fix, or when tests change): proves the tests can fail.
+   Each mutant puts one known bug back, usually the exact bug a past fix removed, and runs the
+   tests that should catch it. A surviving mutant means a test that passes whatever the code
+   does. About two minutes per mutant. Two are skipped on purpose and say why: one needs a
+   CalDAV (Google or iCloud) test account, and the prompt-test mutant needs `EK_CLAUDE_TOKEN_REF`.
+5. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
+6. Once per release with a visible change, check by hand what the scripts can't: double-click
    install in Claude Desktop, any Gatekeeper prompt, the calendar permission prompt, and a few
    real requests ("what's on Thursday", "move just next week's yoga to 6", "delete lunch with
    Kenzie", which should prompt a confirmation). Use a VM window (`tart run <vm>`) or a spare
    account, not your own calendars.
-6. Mark the release as latest.
+7. Mark the release as latest.
 
 ## Contributing
 

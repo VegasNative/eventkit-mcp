@@ -21,7 +21,11 @@ if [[ "$version" != "$server_version" ]]; then
 fi
 
 echo "Testing..."
-swift test >/dev/null 2>&1 || { echo "Tests failed; run swift test" >&2; exit 1; }
+# EK_SKIP_UNIT_TESTS=1 is only for scripts/mutation-check.sh, which packages
+# deliberately broken builds to see whether the VM test catches them.
+if [[ "${EK_SKIP_UNIT_TESTS:-}" != 1 ]]; then
+    swift test >/dev/null 2>&1 || { echo "Tests failed; run swift test" >&2; exit 1; }
+fi
 
 echo "Building release binary (Apple silicon)..."
 flags=(-c release --arch arm64)

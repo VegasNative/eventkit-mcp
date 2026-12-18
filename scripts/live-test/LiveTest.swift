@@ -400,6 +400,51 @@ do {
         check(tzMsg.contains("in its own time zone (America/Chicago"), "the reply shows it in Chicago time too")
     }
 
+    print("Search with only an end date")
+    let (endOnly, endOnlyErr) = try server.call("calendar_search_events", [
+        "query": "conference", "endDate": fmtDay.string(from: day(40)), "calendarIds": [calId],
+    ])
+    check(!endOnlyErr && endOnly.contains("Conference"), "searches the year before it, and finds the conference")
+
+    print("Travelling: the Mac's time zone changes while Claude is running")
+    // As on a trip: the server keeps running and the system zone changes.
+    // Needs passwordless sudo, which the disposable test VM has.
+    func setZone(_ id: String) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        p.arguments = ["-n", "/usr/sbin/systemsetup", "-settimezone", id]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run(); p.waitUntilExit() } catch { return false }
+        return p.terminationStatus == 0
+    }
+    let originalZone = TimeZone.current.identifier
+    if setZone("America/New_York") {
+        // macOS announces a zone change asynchronously. Wait (up to 10 s) until
+        // the server's replies name the new zone; a server that never re-reads
+        // it times out here and fails below, which is the point.
+        var seenNewZone = false
+        for _ in 0..<20 {
+            let (probe, _) = try server.call("calendar_list_events", ["startDate": fmtDay.string(from: day(6)), "calendarIds": [calId]])
+            if probe.contains("America/New_York") { seenNewZone = true; break }
+            usleep(500_000)
+        }
+        check(seenNewZone, "the server notices the new zone within 10 seconds")
+        let (tripMsg, tripErr) = try server.call("calendar_create_event", [
+            "title": "Hotel check-in", "startDate": "\(fmtDay.string(from: day(6))) 15:00", "calendarId": calId,
+        ])
+        var ny = Calendar(identifier: .gregorian)
+        ny.timeZone = TimeZone(identifier: "America/New_York")!
+        let ymd = cal.dateComponents([.year, .month, .day], from: day(6, 12))
+        let threeThere = ny.date(from: DateComponents(year: ymd.year, month: ymd.month, day: ymd.day, hour: 15))!
+        let hotel = events(in: testCal, from: day(5), to: day(8)).filter { $0.title == "Hotel check-in" }
+        check(!tripErr && tripMsg.contains("America/New_York"), "the reply names the new zone")
+        check(hotel.count == 1 && hotel[0].startDate == threeThere, "15:00 means 15:00 in the new zone, without a restart")
+        _ = setZone(originalZone)
+    } else {
+        check(false, "could not change the VM's time zone (sudo -n systemsetup)")
+    }
+
     print("Bad input is an error, not silently ignored")
     let (_, badErr) = try server.call("calendar_create_event", [
         "title": "x", "startDate": fmtTime.string(from: day(3, 9)), "calendarId": calId, "recurrenceFrequency": "fortnightly",

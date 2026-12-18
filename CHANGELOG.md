@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `scripts/mutation-check.py`: 14 mutants, each a known bug put back. First run 2026-12-18:
+  - 12 killed;
+  - one (M2, moved-occurrence lookup) can only be killed against a CalDAV account and is skipped
+    with that reason;
+  - the prompt-test mutant runs only with a token, and was killed in its run.
+- Live test (59 checks): a mid-run time-zone change, made by changing the VM's zone while the
+  server is running, and search with only an end date. Drafting the mutants showed that no test
+  covered either fix.
+
+### Fixed
+- The time-zone check waits for macOS to announce the change. Without the wait it raced, and an
+  earlier run failed it for an unrelated mutant.
+
 ## [2.2.2] - 2026-12-18
 
 ### Changed
