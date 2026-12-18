@@ -2,7 +2,11 @@
 # $work to be set by the caller, and a cleanup trap that stops and deletes $vm.
 #
 # One-time setup (about 33 GB):
-#   brew install openai/tools/tart     (Tart moved from Cirrus Labs to OpenAI in 2026-11)
+#   brew install openai/tools/tart
+#     Tart moved from Cirrus Labs to OpenAI in 2026-11; the project now lives
+#     at https://github.com/openai/tart (the old cirruslabs/tart URL redirects
+#     there). Checked 2026-12-17: the binary is still Developer ID signed by
+#     Cirrus Labs and notarized by Apple. Verify that before trusting the tap.
 #   tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest tahoe-base
 
 vm_require() {

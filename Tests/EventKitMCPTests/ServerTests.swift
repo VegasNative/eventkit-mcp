@@ -77,6 +77,22 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual((p["error"] as? [String: Any])?["code"] as? Int, -32700)
     }
 
+    func testNonObjectsAndBatchesAreInvalidRequests() async throws {
+        let server = MCPServer(tools: FakeTools())
+        for raw in ["[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]", "42", "\"hi\""] {
+            let r = await server.reply(to: Data(raw.utf8))
+            XCTAssertEqual((r?["error"] as? [String: Any])?["code"] as? Int, -32600, raw)
+        }
+        XCTAssertFalse(MCPServer.supportedProtocolVersions.contains("2025-03-26"))
+    }
+
+    func testArgumentsMustBeAnObject() async throws {
+        let server = MCPServer(tools: FakeTools())
+        let raw = #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"x","arguments":[1]}}"#
+        let r = await server.reply(to: Data(raw.utf8))
+        XCTAssertEqual((r?["error"] as? [String: Any])?["code"] as? Int, -32602)
+    }
+
     func testRealToolListIsWellFormed() throws {
         let defs = CalendarTools.definitionList
         XCTAssertEqual(Set(defs.compactMap { $0["name"] as? String }), [

@@ -93,6 +93,13 @@ final class Server {
                 if obj["id"] as? Int == id { return obj }
                 continue
             }
+            // Wait for data with a timeout: availableData alone blocks forever
+            // if the server hangs, and the deadline would never be checked.
+            var pfd = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            if poll(&pfd, 1, 200) <= 0 {
+                if !process.isRunning { die("server exited (status \(process.terminationStatus))") }
+                continue
+            }
             let chunk = output.fileHandleForReading.availableData
             if chunk.isEmpty {
                 if !process.isRunning { die("server exited (status \(process.terminationStatus))") }
@@ -187,12 +194,12 @@ do {
 
     print("One-off timed event")
     let (created, createErr) = try server.call("calendar_create_event", [
-        "title": "Lunch with Pat", "startDate": fmtTime.string(from: day(1, 12)), "calendarId": calId,
+        "title": "Lunch with Kenzie", "startDate": fmtTime.string(from: day(1, 12)), "calendarId": calId,
     ])
     check(!createErr, "create")
     let lunchId = eventIds(created).first ?? ""
     var seen = events(in: testCal, from: day(1), to: day(2))
-    check(seen.count == 1 && seen.first?.title == "Lunch with Pat", "exists in EventKit")
+    check(seen.count == 1 && seen.first?.title == "Lunch with Kenzie", "exists in EventKit")
     check(seen.first.map { $0.startDate == day(1, 12) && $0.endDate == day(1, 13) } ?? false, "noon to 1pm (default one hour)")
 
     print("One-day all-day event")
@@ -209,7 +216,7 @@ do {
     let (listed, _) = try server.call("calendar_list_events", [
         "startDate": fmtDay.string(from: day(1)), "endDate": fmtDay.string(from: day(2)), "calendarIds": [calId],
     ])
-    check(listed.contains("Lunch with Pat") && listed.contains("Day off"), "list over day 1..2 returns both")
+    check(listed.contains("Lunch with Kenzie") && listed.contains("Day off"), "list over day 1..2 returns both")
     check(eventIds(listed).contains(lunchId), "listing carries the eventId")
 
     print("Weekly series: 4 occurrences from day 7, 09:00")
@@ -259,13 +266,126 @@ do {
     }
 
     print("Search")
-    let (found, _) = try server.call("calendar_search_events", ["query": "pat", "calendarIds": [calId]])
-    check(found.contains("Lunch with Pat") && !found.contains("Yoga"), "case-insensitive match, nothing else")
+    let (found, _) = try server.call("calendar_search_events", ["query": "kenzie", "calendarIds": [calId]])
+    check(found.contains("Lunch with Kenzie") && !found.contains("Yoga"), "case-insensitive match, nothing else")
 
     print("Delete the one-off")
     let (_, delErr) = try server.call("calendar_delete_event", ["eventId": lunchId])
     check(!delErr, "delete")
-    check(events(in: testCal, from: day(1), to: day(2)).filter { $0.title == "Lunch with Pat" }.isEmpty, "gone from EventKit")
+    check(events(in: testCal, from: day(1), to: day(2)).filter { $0.title == "Lunch with Kenzie" }.isEmpty, "gone from EventKit")
+
+    print("Every reply names the time zone it uses")
+    check(created.hasPrefix("Times are in "), "reply starts with the zone: \(created.prefix(50))")
+
+    print("A huge alert value is refused, and the server survives it")
+    let (_, hugeErr) = try server.call("calendar_create_event", [
+        "title": "x", "startDate": fmtTime.string(from: day(3, 9)), "calendarId": calId,
+        "alertMinutesBefore": [200000000000000000],
+    ])
+    check(hugeErr, "refused")
+    let (_, aliveErr) = try server.call("calendar_list_calendars", [:])
+    check(!aliveErr, "the server still answers")
+
+    print("An occurrence moved days away in Calendar.app can still be edited")
+    let (club, clubErr) = try server.call("calendar_create_event", [
+        "title": "Book club", "startDate": fmtTime.string(from: day(8, 19)), "calendarId": calId,
+        "recurrenceFrequency": "weekly", "recurrenceCount": 3,
+    ])
+    check(!clubErr, "create a 3-week series")
+    let clubId = eventIds(club).first ?? ""
+    if let second = events(in: testCal, from: day(15), to: day(16)).first(where: { $0.title == "Book club" }) {
+        // What dragging it in Calendar.app does: same series, new day.
+        second.startDate = day(18, 19)
+        second.endDate = day(18, 20)
+        try store.save(second, span: .thisEvent, commit: true)
+    }
+    // What Claude does: list the day, then use the eventId and occurrenceStart it
+    // shows. On a local calendar a moved occurrence reports its new start as its
+    // occurrence date (measured 2026-12-18); other sources may keep the original
+    // slot, which the server's wide lookup also handles.
+    let (day18, _) = try server.call("calendar_list_events", ["startDate": fmtDay.string(from: day(18)), "calendarIds": [calId]])
+    let listedId = eventIds(day18).first ?? ""
+    let listedOcc = occurrenceStarts(day18).first ?? ""
+    check(day18.contains("Book club") && !listedOcc.isEmpty, "the listing shows it on day 18, as a repeating occurrence")
+    let (getMsg, getErr) = try server.call("calendar_get_event", ["eventId": listedId, "occurrenceStart": listedOcc])
+    check(!getErr && getMsg.contains("Book club"), "found from the listing's eventId and occurrenceStart")
+    let (movedMsg, movedErr) = try server.call("calendar_delete_event", [
+        "eventId": listedId, "occurrenceStart": listedOcc, "span": "this",
+    ])
+    check(!movedErr, "deleted the same way")
+    if movedErr { print("        server said: \(movedMsg)") }
+    let clubs = events(in: testCal, from: day(7), to: day(30)).filter { $0.title == "Book club" }
+    check(clubs.count == 2 && !clubs.contains { cal.isDate($0.startDate, inSameDayAs: day(18)) },
+          "only the moved one is gone (\(clubs.count) left)")
+
+    print("Moving a 3-day all-day event keeps all 3 days")
+    let (conf, confErr) = try server.call("calendar_create_event", [
+        "title": "Conference", "allDay": true, "calendarId": calId,
+        "startDate": fmtDay.string(from: day(10)), "endDate": fmtDay.string(from: day(12)),
+    ])
+    check(!confErr, "create")
+    let confId = eventIds(conf).first ?? ""
+    let (_, confMoveErr) = try server.call("calendar_update_event", ["eventId": confId, "startDate": fmtDay.string(from: day(20))])
+    check(!confMoveErr, "move the start only")
+    let moved = events(in: testCal, from: day(19), to: day(25)).filter { $0.title == "Conference" }
+    check(moved.count == 1 && cal.isDate(moved[0].startDate, inSameDayAs: day(20))
+          && cal.isDate(moved[0].endDate.addingTimeInterval(-1), inSameDayAs: day(22)), "now day 20 to day 22")
+    let (toTimedMsg, toTimedErr) = try server.call("calendar_update_event", ["eventId": confId, "allDay": false])
+    check(toTimedErr && toTimedMsg.contains("give startDate"), "making it timed without a time is refused")
+
+    print("span all with a new time: every occurrence, past ones included, keeps its date")
+    let (standup, standupErr) = try server.call("calendar_create_event", [
+        "title": "Standup", "startDate": fmtTime.string(from: day(-2, 9)), "calendarId": calId,
+        "recurrenceFrequency": "daily", "recurrenceCount": 5,
+    ])
+    check(!standupErr, "create 5 days, starting 2 days ago")
+    let standupId = eventIds(standup).first ?? ""
+    let (_, allErr) = try server.call("calendar_update_event", [
+        "eventId": standupId, "span": "all", "startDate": fmtTime.string(from: day(1, 9, 30)),
+    ])
+    check(!allErr, "update span all, startDate taken from an upcoming occurrence")
+    var ups = events(in: testCal, from: day(-3), to: day(4)).filter { $0.title == "Standup" }
+    check(ups.count == 5 && cal.isDate(ups[0].startDate, inSameDayAs: day(-2)), "all 5 still there, first one 2 days ago (\(ups.count))")
+    check(ups.allSatisfy { cal.component(.hour, from: $0.startDate) == 9 && cal.component(.minute, from: $0.startDate) == 30 },
+          "all at 09:30")
+
+    print("span all with occurrenceStart: the whole series shifts by the same amount")
+    let (_, shiftErr) = try server.call("calendar_update_event", [
+        "eventId": standupId, "span": "all", "occurrenceStart": fmtTime.string(from: day(1, 9, 30)),
+        "startDate": fmtTime.string(from: day(1, 11, 30)),
+    ])
+    check(!shiftErr, "update")
+    ups = events(in: testCal, from: day(-3), to: day(4)).filter { $0.title == "Standup" }
+    check(ups.count == 5 && cal.isDate(ups[0].startDate, inSameDayAs: day(-2))
+          && ups.allSatisfy { cal.component(.hour, from: $0.startDate) == 11 }, "all 5 at 11:30, first one unchanged")
+
+    print("A weekly pattern starts on one of its own days")
+    let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+    let gymDay = names[cal.component(.weekday, from: day(31)) - 1]
+    let (gymMsg, gymErr) = try server.call("calendar_create_event", [
+        "title": "Gym", "startDate": fmtTime.string(from: day(30, 18)), "calendarId": calId,
+        "recurrenceFrequency": "weekly", "recurrenceWeekdays": [gymDay], "recurrenceCount": 2,
+    ])
+    check(!gymErr && gymMsg.contains("moved the start"), "created, and says it moved the start")
+    let gyms = events(in: testCal, from: day(29), to: day(45)).filter { $0.title == "Gym" }
+    check(gyms.count == 2 && cal.isDate(gyms[0].startDate, inSameDayAs: day(31)), "2 sessions, the first on day 31, not day 30")
+
+    print("Times in another place's zone: noon Milwaukee time")
+    var chicago = Calendar(identifier: .gregorian)
+    chicago.timeZone = TimeZone(identifier: "America/Chicago")!
+    let lunchDay = chicago.dateComponents([.year, .month, .day], from: day(5, 12))
+    let noonThere = chicago.date(from: DateComponents(year: lunchDay.year, month: lunchDay.month, day: lunchDay.day, hour: 12))!
+    let dayText = String(format: "%04d-%02d-%02d", lunchDay.year!, lunchDay.month!, lunchDay.day!)
+    let (tzMsg, tzErr) = try server.call("calendar_create_event", [
+        "title": "Lunch with Oona", "startDate": "\(dayText) 12:00", "timeZone": "America/Chicago", "calendarId": calId,
+    ])
+    check(!tzErr, "create with timeZone")
+    let oona = events(in: testCal, from: day(3), to: day(8)).filter { $0.title == "Lunch with Oona" }
+    check(oona.count == 1 && oona[0].startDate == noonThere, "starts at 12:00 Chicago time")
+    check(oona.first?.timeZone?.identifier == "America/Chicago", "and keeps the Chicago zone")
+    if TimeZone.current.identifier != "America/Chicago" {
+        check(tzMsg.contains("in its own time zone (America/Chicago"), "the reply shows it in Chicago time too")
+    }
 
     print("Bad input is an error, not silently ignored")
     let (_, badErr) = try server.call("calendar_create_event", [

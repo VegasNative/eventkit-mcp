@@ -85,24 +85,24 @@ final class ArgsTests: XCTestCase {
     func testDateOnlyRangeIncludesTheWholeEndDay() throws {
         // Upstream bug: a range ending 12-19 stopped at 12-19 00:00 and dropped that day.
         let r = try args(#"{"startDate":"2026-12-17","endDate":"2026-12-19"}"#)
-            .dateRange(startKey: "startDate", endKey: "endDate", required: true)
+            .dateRange(startKey: "startDate", endKey: "endDate")!
         XCTAssertEqual(codec.iso(r.start), "2026-12-17T00:00:00-08:00")
         XCTAssertEqual(codec.iso(r.end), "2026-12-20T00:00:00-08:00")
     }
 
     func testSingleDateRangeIsThatDay() throws {
         let r = try args(#"{"startDate":"2026-12-17"}"#)
-            .dateRange(startKey: "startDate", endKey: "endDate", required: true)
+            .dateRange(startKey: "startDate", endKey: "endDate")!
         XCTAssertEqual(r.duration, 24 * 3600)
     }
 
     func testRangeValidation() throws {
         assertToolError(try args(#"{"startDate":"2026-12-17","endDate":"2026-12-01"}"#)
-            .dateRange(startKey: "startDate", endKey: "endDate", required: true), contains: "before")
+            .dateRange(startKey: "startDate", endKey: "endDate"), contains: "before")
         assertToolError(try args(#"{"startDate":"2020-01-01","endDate":"2026-01-01"}"#)
-            .dateRange(startKey: "startDate", endKey: "endDate", required: true), contains: "four years")
+            .dateRange(startKey: "startDate", endKey: "endDate"), contains: "four years")
         assertToolError(try args(#"{"startDate":"next tuesday"}"#)
-            .dateRange(startKey: "startDate", endKey: "endDate", required: true), contains: "not a date")
+            .dateRange(startKey: "startDate", endKey: "endDate"), contains: "not a date")
     }
 
     func testOneDayAllDayEventIsAllowed() throws {
@@ -163,6 +163,57 @@ final class ArgsTests: XCTestCase {
         XCTAssertNil(try args("{}").alerts())
         XCTAssertEqual(try args(#"{"alertMinutesBefore":[]}"#).alerts()?.count, 0)
         XCTAssertEqual(try args(#"{"alertMinutesBefore":[30,0]}"#).alerts()?.map(\.relativeOffset), [-1800, 0])
-        assertToolError(try args(#"{"alertMinutesBefore":[-5]}"#).alerts(), contains: "0 or more")
+        assertToolError(try args(#"{"alertMinutesBefore":[-5]}"#).alerts(), contains: "between 0 and")
+    }
+
+    func testAlertsAreBoundedAndNeverOverflow() throws {
+        // A huge value used to overflow Int and crash the whole server.
+        XCTAssertEqual(try args(#"{"alertMinutesBefore":[129600]}"#).alerts()?.first?.relativeOffset, -129_600 * 60)
+        assertToolError(try args(#"{"alertMinutesBefore":[129601]}"#).alerts(), contains: "90 days")
+        assertToolError(try args(#"{"alertMinutesBefore":[200000000000000000]}"#).alerts(), contains: "whole numbers")
+        assertToolError(try args(#"{"alertMinutesBefore":[7.5]}"#).alerts(), contains: "whole numbers")
+    }
+
+    func testSearchRangeWithOnlyAnEnd() throws {
+        let a = try args(#"{"endDate":"2027-03-01"}"#)
+        assertToolError(try a.dateRange(startKey: "startDate", endKey: "endDate"), contains: "startDate is required")
+        let r = try XCTUnwrap(try a.dateRange(startKey: "startDate", endKey: "endDate", startDefaultDaysBeforeEnd: 365))
+        XCTAssertEqual(codec.iso(r.end), "2027-03-02T00:00:00-08:00")
+        XCTAssertEqual(codec.day(r.start), "2026-03-02")
+        XCTAssertNil(try args("{}").dateRange(startKey: "startDate", endKey: "endDate"))
+    }
+
+    func testTimeZonesByRegionName() throws {
+        XCTAssertEqual(try args(#"{"timeZone":"america/chicago"}"#).timeZone("timeZone")?.identifier, "America/Chicago")
+        XCTAssertEqual(try args(#"{"timeZone":"UTC"}"#).timeZone("timeZone")?.secondsFromGMT(), 0)
+        assertToolError(try args(#"{"timeZone":"CST"}"#).timeZone("timeZone"), contains: "region name")
+        assertToolError(try args(#"{"timeZone":"Milwaukee"}"#).timeZone("timeZone"), contains: "region name")
+        assertToolError(try args(#"{"timeZone":"America/Chicago","startDate":"2026-12-25"}"#).eventZones(allDay: true),
+                        contains: "no time zone")
+    }
+
+    func testTimesInAnotherZoneConvertAcrossDaylightSaving() throws {
+        // Noon Milwaukee time, before and after the US change on 2027-03-14,
+        // read while the Mac is in Los Angeles: 10:00 both times, because
+        // both zones change together.
+        for (day, utc) in [("2026-12-23", "18:00"), ("2027-03-16", "17:00")] {
+            let a = try args(#"{"timeZone":"America/Chicago","startDate":"\#(day) 12:00"}"#)
+            let (start, end) = try a.eventTimes(allDay: false, existing: nil, zones: a.eventZones(allDay: false))
+            let utcCodec = DateCodec(timeZone: TimeZone(identifier: "UTC")!)
+            XCTAssertEqual(utcCodec.iso(start), "\(day)T\(utc):00+00:00")
+            XCTAssertEqual(codec.iso(start), "\(day)T10:00:00" + (day < "2027-03-14" ? "-08:00" : "-07:00"))
+            XCTAssertEqual(end.timeIntervalSince(start), 3600)
+        }
+    }
+
+    func testTravelWithDifferentStartAndEndZones() throws {
+        // Leave Seattle at noon, arrive at 7pm Central: five hours door to door.
+        let a = try args(#"{"startDate":"2026-12-28 12:00","timeZone":"America/Los_Angeles","endDate":"2026-12-28 19:00","endTimeZone":"America/Chicago"}"#)
+        let (start, end) = try a.eventTimes(allDay: false, existing: nil, zones: a.eventZones(allDay: false))
+        XCTAssertEqual(end.timeIntervalSince(start), 5 * 3600)
+    }
+
+    func testDateErrorsNameTheZone() throws {
+        assertToolError(try args(#"{"startDate":"soon"}"#).date("startDate"), contains: "America/Los_Angeles")
     }
 }

@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-18
+
+### Added
+- **Time zones.** `timeZone` and `endTimeZone` on create and update read the times in another
+  place's zone ("noon Milwaukee time", or a flight from Seattle to Central time), with daylight
+  saving handled by macOS. The event keeps that zone, and listings show it in both. List and
+  search take `timeZone` to show a schedule in another zone. Every reply names the zone it uses.
+- Four prompt-test scenarios: lunch in another zone, travel across zones, a date after the next
+  daylight-saving change, and "all my standups are at 9:30 now".
+
+### Fixed
+Found by an independent code review on 2026-12-18.
+- `span: "all"` with a new startDate moved the start of the whole series, which erased every
+  earlier occurrence. Now it changes only the time of day. With `occurrenceStart`, the whole
+  series shifts by the same amount instead.
+- An occurrence moved more than about a day in Calendar.app could not be edited or deleted. The
+  lookup now searches five weeks either side and matches the occurrence's original slot.
+- Moving only the start of a multi-day all-day event cut it to one day. It now keeps its length.
+- A huge `alertMinutesBefore` overflowed and crashed the server. Alerts are now limited to 90
+  days. Fractional numbers in lists are refused instead of being cut down.
+- The server read the Mac's time zone once at launch, so after travelling every new event was off
+  by the difference until Claude restarted. It now re-reads the zone on every call.
+- Editing an event with other attendees can make the calendar service notify them. The update
+  tool now tells Claude to confirm first, as delete already did, and the README says so.
+- A weekly series on set weekdays that started on another day got an extra first occurrence. The
+  start now moves forward to the first matching day, and the reply says so.
+- Smaller fixes:
+  - Search with only an end date errored; it now searches the year before it.
+  - Making an all-day event timed without giving a time quietly made it midnight to 1am; now
+    it's an error.
+  - An alert set after the start showed as "-15 min before".
+  - Batch and other non-object JSON-RPC messages got the wrong error code (2025-03-26, the one
+    protocol version that requires batches, is no longer offered), and non-object `arguments`
+    are refused.
+- The manifest and description now say Apple silicon only.
+- Test tooling:
+  - The prompt-test fixture refuses to run outside the test VM, because seeding deletes every
+    writable calendar.
+  - The `shift` scenario no longer fails on weekends.
+  - The live test's timeout now works when the server hangs.
+  - A broken sandbox check now fails with a message.
+
+### Changed
+- Test fixtures and README examples use names from *Oona Out of Order* (Oona, Madeleine, Dale,
+  Kenzie).
+- The changelog's links point at this repository.
+
 ## [2.1.1] - 2026-12-17
 
 ### Changed
@@ -98,5 +145,9 @@ Fork of alexchambers/calendar-mcp at 615a8e7, reviewed and reworked.
 - Troubleshooting guide
 - Architecture overview
 
-[Unreleased]: https://github.com/alexchambers/calendar-mcp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/VegasNative/eventkit-mcp/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.2.0
+[2.1.1]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.1.1
+[2.1.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.1.0
+[2.0.0]: https://github.com/VegasNative/eventkit-mcp/releases/tag/v2.0.0
 [1.0.0]: https://github.com/alexchambers/calendar-mcp/releases/tag/v1.0.0

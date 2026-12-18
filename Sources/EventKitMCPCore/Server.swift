@@ -21,9 +21,11 @@ public protocol ToolProvider {
 /// A minimal MCP server over stdio: JSON-RPC 2.0, tools only.
 public final class MCPServer {
     public static let name = "eventkit-mcp"
-    public static let version = "2.1.1"
+    public static let version = "2.2.0"
     /// Newest first. We answer with the client's version when we know it.
-    public static let supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    // 2025-03-26 is left out on purpose: it is the one version that requires
+    // JSON-RPC batches, which this server doesn't take.
+    public static let supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2024-11-05"]
 
     private let tools: ToolProvider
     private let write: (Data) -> Void
@@ -59,8 +61,12 @@ public final class MCPServer {
 
     /// The reply to one raw message, or nil when none is due (notifications).
     public func reply(to data: Data) async -> [String: Any]? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             return Self.error(id: nil, code: -32700, message: "Parse error")
+        }
+        guard let json = parsed as? [String: Any] else {
+            let what = parsed is [Any] ? "Batch requests are not supported" : "Invalid Request: not a JSON object"
+            return Self.error(id: nil, code: -32600, message: what)
         }
         guard let method = json["method"] as? String else {
             // A response to something we sent, or garbage. We send no requests.
@@ -96,6 +102,9 @@ public final class MCPServer {
         case "tools/call":
             guard let name = params["name"] as? String else {
                 return Self.error(id: id, code: -32602, message: "Invalid params: missing tool name")
+            }
+            if let given = params["arguments"], !(given is NSNull), !(given is [String: Any]) {
+                return Self.error(id: id, code: -32602, message: "Invalid params: arguments must be an object")
             }
             let arguments = params["arguments"] as? [String: Any] ?? [:]
             do {

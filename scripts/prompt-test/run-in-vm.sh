@@ -6,6 +6,8 @@
 set -u
 IFS= read -r CLAUDE_CODE_OAUTH_TOKEN
 export CLAUDE_CODE_OAUTH_TOKEN DISABLE_AUTOUPDATER=1
+# The fixture refuses to run without this, because seeding wipes calendars.
+export EK_PROMPT_TEST_VM=1
 model="$1"; shift
 
 ek=/Users/admin/ek

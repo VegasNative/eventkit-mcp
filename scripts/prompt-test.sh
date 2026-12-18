@@ -25,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/vm.sh
 
-all_scenarios=(read move skip add shift cancel clear)
+all_scenarios=(read move skip add shift all-time cancel clear tz-lunch tz-travel tz-dst)
 if [[ $# -gt 0 ]]; then scenarios=("$@"); else scenarios=("${all_scenarios[@]}"); fi
 
 base="${EK_VM_BASE:-tahoe-base}"

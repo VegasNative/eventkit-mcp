@@ -38,7 +38,12 @@ codesign --force --sign - --identifier io.github.vegasnative.eventkit-mcp \
     --entitlements mcpb/eventkit-mcp.entitlements "$bin"
 
 echo "Verifying the sandbox..."
-scripts/verify-sandbox.sh "$bin" | tail -2
+# Full output on failure, the verdict only on success.
+if ! sandbox_log=$(scripts/verify-sandbox.sh "$bin" 2>&1); then
+    echo "$sandbox_log" >&2
+    exit 1
+fi
+tail -2 <<<"$sandbox_log"
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

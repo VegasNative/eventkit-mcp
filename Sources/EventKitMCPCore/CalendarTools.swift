@@ -4,15 +4,23 @@ import Foundation
 /// The calendar tools, backed by EventKit.
 ///
 /// Scope is deliberately small: calendars and events only. No reminders, no
-/// contacts, no attendees or invitations, so nothing here can send anyone an
-/// email or an invite on the user's behalf.
+/// contacts, and no way to add attendees or send invitations. One caveat: when
+/// an event *already* has other attendees, changing or deleting it may make the
+/// calendar service (iCloud, Google, Exchange) notify them. The tool
+/// descriptions tell Claude to confirm first in that case.
 public final class CalendarTools: ToolProvider {
     private let store = EKEventStore()
-    private let dates: DateCodec
+    private let pinnedTimeZone: TimeZone?
+    /// Rebuilt at the start of every call, so a trip across time zones is
+    /// picked up without restarting Claude.
+    private var dates: DateCodec
     private let maxResults = 300
 
-    public init(dates: DateCodec = DateCodec()) {
-        self.dates = dates
+    /// timeZone: pin the zone (for tests). nil: follow the Mac's own zone,
+    /// re-read on every call, which is also what Calendar.app shows.
+    public init(timeZone: TimeZone? = nil) {
+        pinnedTimeZone = timeZone
+        dates = DateCodec(timeZone: timeZone ?? .current)
     }
 
     // MARK: - Dispatch
@@ -23,17 +31,36 @@ public final class CalendarTools: ToolProvider {
         // Drop cached objects so edits made in Calendar.app since the last call
         // are visible. Nothing is held across calls, so this is safe.
         store.reset()
+        dates = DateCodec(timeZone: currentTimeZone())
 
+        // Listing and searching can show another zone ("my schedule in
+        // Milwaukee time"); dates given to them are read in that zone too.
+        if name == "calendar_list_events" || name == "calendar_search_events",
+           let tz = try Args(a, dates).timeZone("timeZone") {
+            dates = DateCodec(timeZone: tz)
+        }
+
+        let args = Args(a, dates)
+        let text: String
         switch name {
         case "calendar_list_calendars": return listCalendars()
-        case "calendar_list_events": return try listEvents(Args(a, dates))
-        case "calendar_search_events": return try searchEvents(Args(a, dates))
-        case "calendar_get_event": return try getEvent(Args(a, dates))
-        case "calendar_create_event": return try createEvent(Args(a, dates))
-        case "calendar_update_event": return try updateEvent(Args(a, dates))
-        case "calendar_delete_event": return try deleteEvent(Args(a, dates))
+        case "calendar_list_events": text = try listEvents(args)
+        case "calendar_search_events": text = try searchEvents(args)
+        case "calendar_get_event": text = try getEvent(args)
+        case "calendar_create_event": text = try createEvent(args)
+        case "calendar_update_event": text = try updateEvent(args)
+        case "calendar_delete_event": text = try deleteEvent(args)
         default: throw ToolLookupError.unknownTool(name)
         }
+        return "Times are in \(dates.zoneName) unless marked otherwise.\n\n" + text
+    }
+
+    private func currentTimeZone() -> TimeZone {
+        if let pinnedTimeZone { return pinnedTimeZone }
+        // Foundation caches the system zone for the life of the process, and
+        // this one lives as long as Claude does.
+        NSTimeZone.resetSystemTimeZone()
+        return TimeZone.current
     }
 
     // MARK: - Access
@@ -78,7 +105,7 @@ public final class CalendarTools: ToolProvider {
         }
     }
 
-    // MARK: - Tools
+    // MARK: - Reading
 
     private func listCalendars() -> String {
         let calendars = store.calendars(for: .event).sorted {
@@ -99,9 +126,10 @@ public final class CalendarTools: ToolProvider {
     }
 
     private func listEvents(_ a: Args) throws -> String {
-        let range = try a.dateRange(startKey: "startDate", endKey: "endDate", required: true)
-        let calendars = try a.calendars(in: store)
-        let events = fetch(range, calendars)
+        guard let range = try a.dateRange(startKey: "startDate", endKey: "endDate") else {
+            throw ToolError("startDate is required.")
+        }
+        let events = fetch(range, try a.calendars(in: store))
         if events.isEmpty {
             return "No events between \(dates.day(range.start)) and \(dates.day(range.end.addingTimeInterval(-1)))."
         }
@@ -112,17 +140,14 @@ public final class CalendarTools: ToolProvider {
         let query = try a.requiredString("query").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw ToolError("query cannot be empty.") }
 
-        let range: DateInterval
-        if a.has("startDate") || a.has("endDate") {
-            range = try a.dateRange(startKey: "startDate", endKey: "endDate", required: true)
-        } else {
-            let today = dates.startOfDay(Date())
-            range = DateInterval(start: dates.addingDays(-365, to: today), end: dates.addingDays(366, to: today))
-        }
-        let calendars = try a.calendars(in: store)
+        // Default: a year either side of today. With only an end date: the
+        // year up to it.
+        let today = dates.startOfDay(Date())
+        let range = try a.dateRange(startKey: "startDate", endKey: "endDate", startDefaultDaysBeforeEnd: 365)
+            ?? DateInterval(start: dates.addingDays(-365, to: today), end: dates.addingDays(366, to: today))
 
         let needle = query.lowercased()
-        let matches = fetch(range, calendars).filter { e in
+        let matches = fetch(range, try a.calendars(in: store)).filter { e in
             [e.title, e.location, e.notes].contains { ($0 ?? "").lowercased().contains(needle) }
         }
         if matches.isEmpty {
@@ -132,7 +157,8 @@ public final class CalendarTools: ToolProvider {
     }
 
     private func getEvent(_ a: Args) throws -> String {
-        let event = try findEvent(a)
+        let found = try findEvent(a)
+        let event = found.occurrence ?? found.base
         var out = summary(event)
         if let notes = event.notes, !notes.isEmpty { out += "  notes: \(notes)\n" }
         if let url = event.url { out += "  url: \(url.absoluteString)\n" }
@@ -142,7 +168,8 @@ public final class CalendarTools: ToolProvider {
         if let alarms = event.alarms, !alarms.isEmpty {
             let parts = alarms.map { alarm -> String in
                 if let d = alarm.absoluteDate { return "at \(dates.iso(d))" }
-                return "\(Int(-alarm.relativeOffset / 60)) min before"
+                let minutes = Int((abs(alarm.relativeOffset) / 60).rounded())
+                return alarm.relativeOffset > 0 ? "\(minutes) min after the start" : "\(minutes) min before"
             }
             out += "  alerts: \(parts.joined(separator: ", "))\n"
         }
@@ -155,10 +182,13 @@ public final class CalendarTools: ToolProvider {
         return out
     }
 
+    // MARK: - Writing
+
     private func createEvent(_ a: Args) throws -> String {
         let title = try a.requiredString("title")
         let allDay = try a.bool("allDay") ?? false
-        let (start, end) = try a.eventTimes(allDay: allDay, existing: nil)
+        let zones = try a.eventZones(allDay: allDay)
+        var (start, end) = try a.eventTimes(allDay: allDay, existing: nil, zones: zones)
 
         let calendar: EKCalendar
         if let id = try a.string("calendarId") {
@@ -170,15 +200,34 @@ public final class CalendarTools: ToolProvider {
             calendar = def
         }
 
+        // A weekly pattern on set weekdays should start on one of them, or the
+        // start date itself shows up as an extra, unwanted occurrence.
+        var note = ""
+        let rule = try a.recurrenceRule()
+        if let r = rule ?? nil, let days = r.daysOfTheWeek, !days.isEmpty {
+            let cal = (zones.start ?? dates).calendar
+            let wanted = Set(days.map { $0.dayOfTheWeek.rawValue })
+            var shift = 0
+            while !wanted.contains(cal.component(.weekday, from: cal.date(byAdding: .day, value: shift, to: start)!)) {
+                shift += 1
+            }
+            if shift > 0 {
+                start = cal.date(byAdding: .day, value: shift, to: start)!
+                end = cal.date(byAdding: .day, value: shift, to: end)!
+                note = "Note: moved the start to \(dates.day(start)) (\(dates.weekday(start))), the first day in the repeat pattern.\n\n"
+            }
+        }
+
         let event = EKEvent(eventStore: store)
         event.calendar = calendar
         event.title = title
         event.isAllDay = allDay
         event.startDate = start
         event.endDate = end
+        if let tz = zones.start?.timeZone { event.timeZone = tz }
         if let v = try a.string("location") { event.location = v }
         if let v = try a.string("notes") { event.notes = v }
-        if let rule = try a.recurrenceRule() { event.recurrenceRules = rule.map { [$0] } }
+        if let rule { event.recurrenceRules = rule.map { [$0] } }
         if let alerts = try a.alerts() { event.alarms = alerts }
 
         do {
@@ -186,17 +235,21 @@ public final class CalendarTools: ToolProvider {
         } catch {
             throw ToolError("Could not save the event: \(error.localizedDescription)")
         }
-        return "Created.\n\n" + summary(event)
+        return note + "Created.\n\n" + summary(event)
     }
 
     private func updateEvent(_ a: Args) throws -> String {
-        let event = try findEvent(a)
-        let span = try editSpan(a, event)
+        let found = try findEvent(a)
+        let scope = try editScope(a, found)
+        // The whole series lives on its first occurrence; anything narrower
+        // is edited through the occurrence it starts from.
+        let event = scope == .all ? found.base : (found.occurrence ?? found.base)
         guard event.calendar.allowsContentModifications else {
             throw ToolError("The calendar \"\(event.calendar.title)\" is read-only.")
         }
 
         var changed = false
+        var note = ""
         if let v = try a.string("title") { event.title = v; changed = true }
         if let v = try a.string("location") { event.location = v.isEmpty ? nil : v; changed = true }
         if let v = try a.string("notes") { event.notes = v.isEmpty ? nil : v; changed = true }
@@ -204,11 +257,20 @@ public final class CalendarTools: ToolProvider {
         let allDay = try a.bool("allDay")
         if allDay != nil || a.has("startDate") || a.has("endDate") {
             let isAllDay = allDay ?? event.isAllDay
-            let (start, end) = try a.eventTimes(allDay: isAllDay, existing: event)
+            let zones = try a.eventZones(allDay: isAllDay)
+            let times: (Date, Date)
+            if scope == .all && isAllDay == event.isAllDay {
+                (times, note) = try a.seriesTimes(base: event, reference: found.occurrence, zones: zones)
+            } else {
+                times = try a.eventTimes(allDay: isAllDay, existing: event, zones: zones)
+            }
             event.isAllDay = isAllDay
-            event.startDate = start
-            event.endDate = end
+            event.startDate = times.0
+            event.endDate = times.1
+            if let tz = zones.start?.timeZone { event.timeZone = tz }
             changed = true
+        } else if a.has("timeZone") || a.has("endTimeZone") {
+            throw ToolError("timeZone says how to read startDate and endDate, so give at least one of them as well.")
         }
         if let id = try a.string("calendarId") {
             event.calendar = try writableCalendar(id)
@@ -224,38 +286,42 @@ public final class CalendarTools: ToolProvider {
             throw ToolError("Nothing to change. Pass at least one field to update.")
         }
         do {
-            try store.save(event, span: span, commit: true)
+            try store.save(event, span: scope.span, commit: true)
         } catch {
             throw ToolError("Could not save the change: \(error.localizedDescription)")
         }
-        return "Updated.\n\n" + summary(event)
+        return note + "Updated\(scope.label).\n\n" + summary(event)
     }
 
     private func deleteEvent(_ a: Args) throws -> String {
-        let event = try findEvent(a)
-        let span = try editSpan(a, event)
+        let found = try findEvent(a)
+        let scope = try editScope(a, found)
+        let event = scope == .all ? found.base : (found.occurrence ?? found.base)
         guard event.calendar.allowsContentModifications else {
             throw ToolError("The calendar \"\(event.calendar.title)\" is read-only.")
         }
         // Read everything we report before removing it.
         let what = summary(event)
-        let scope: String
-        if !(event.hasRecurrenceRules || event.isDetached) {
-            scope = ""
-        } else if span == .thisEvent {
-            scope = " (this occurrence only)"
-        } else {
-            scope = a.has("occurrenceStart") ? " (this and all later occurrences)" : " (the whole series)"
-        }
         do {
-            try store.remove(event, span: span, commit: true)
+            try store.remove(event, span: scope.span, commit: true)
         } catch {
             throw ToolError("Could not delete the event: \(error.localizedDescription)")
         }
-        return "Deleted\(scope):\n\n" + what
+        return "Deleted\(scope.label):\n\n" + what
     }
 
     // MARK: - Finding events
+
+    private struct Found {
+        /// What EventKit returns for the id: for a series, its first occurrence.
+        let base: EKEvent
+        /// The occurrence named by occurrenceStart, if one was given.
+        let occurrence: EKEvent?
+
+        var repeating: Bool {
+            base.hasRecurrenceRules || base.isDetached || (occurrence?.isDetached ?? false)
+        }
+    }
 
     /// Looks an event up by id, and for a repeating event, by occurrence.
     ///
@@ -263,51 +329,65 @@ public final class CalendarTools: ToolProvider {
     /// returns the *first* occurrence for it, so without `occurrenceStart` an
     /// edit meant for next Tuesday would land on the first one ever. Upstream
     /// had exactly that bug.
-    private func findEvent(_ a: Args) throws -> EKEvent {
+    private func findEvent(_ a: Args) throws -> Found {
         let id = try a.requiredString("eventId")
         guard let base = store.event(withIdentifier: id) else {
             throw ToolError("No event with id \(id). It may have been deleted; list or search again.")
         }
-        guard let occurrence = try a.date("occurrenceStart") else { return base }
+        guard let occurrence = try a.date("occurrenceStart") else { return Found(base: base, occurrence: nil) }
+        let target = occurrence.hasTime ? occurrence.date : dates.startOfDay(occurrence.date)
 
-        let window = DateInterval(start: dates.addingDays(-1, to: occurrence.date),
-                                  end: dates.addingDays(2, to: occurrence.date))
+        // occurrenceStart is the occurrence's original slot, which is what the
+        // listings show. An occurrence moved in Calendar.app keeps that slot
+        // but can start days away from it, so search wide and match the slot.
+        let window = DateInterval(start: dates.addingDays(-35, to: target), end: dates.addingDays(36, to: target))
+        // A moved ("detached") occurrence can get its own eventIdentifier, but
+        // it keeps the series' external identifier. Measured 2026-12-18.
+        let series = base.calendarItemExternalIdentifier
         let candidates = store.events(matching: store.predicateForEvents(
             withStart: window.start, end: window.end, calendars: [base.calendar]))
-            .filter { $0.eventIdentifier == id }
-        let target = occurrence.hasTime ? occurrence.date : dates.startOfDay(occurrence.date)
+            .filter { $0.eventIdentifier == id || (series != nil && $0.calendarItemExternalIdentifier == series) }
         func near(_ d: Date?) -> Bool { d.map { abs($0.timeIntervalSince(target)) < 60 } ?? false }
 
         if let hit = candidates.first(where: { near($0.occurrenceDate) }) ?? candidates.first(where: { near($0.startDate) }) {
-            return hit
+            return Found(base: base, occurrence: hit)
         }
         throw ToolError("Event \(id) has no occurrence starting \(dates.iso(target)). List events for that day to get the right occurrenceStart.")
     }
 
+    enum Scope {
+        case single, this, future, all
+
+        var span: EKSpan { self == .future || self == .all ? .futureEvents : .thisEvent }
+        var label: String {
+            switch self {
+            case .single: return ""
+            case .this: return " (this occurrence only)"
+            case .future: return " (this and all later occurrences)"
+            case .all: return " (every occurrence, past ones included)"
+            }
+        }
+    }
+
     /// For a repeating event, refuses to guess which occurrences to change.
-    private func editSpan(_ a: Args, _ event: EKEvent) throws -> EKSpan {
-        let repeating = event.hasRecurrenceRules || event.isDetached
+    private func editScope(_ a: Args, _ found: Found) throws -> Scope {
         let requested = try a.string("span")?.lowercased()
-        guard repeating else { return .thisEvent }
+        guard found.repeating else { return .single }
 
         switch requested {
         case nil:
             throw ToolError("""
-                "\(event.title ?? "This event")" repeats. Say which to change: span "this" (one \
+                "\(found.base.title ?? "This event")" repeats. Say which to change: span "this" (one \
                 occurrence, needs occurrenceStart), "future" (this and later ones, needs \
                 occurrenceStart) or "all" (the whole series).
                 """)
         case "all":
-            // The first occurrence plus .futureEvents is the whole series.
-            if a.has("occurrenceStart") {
-                throw ToolError("For span \"all\", leave out occurrenceStart.")
-            }
-            return .futureEvents
+            return .all
         case "this", "future":
-            guard a.has("occurrenceStart") else {
+            guard found.occurrence != nil else {
                 throw ToolError("span \"\(requested!)\" needs occurrenceStart: the start of the occurrence, as listed.")
             }
-            return requested == "this" ? .thisEvent : .futureEvents
+            return requested == "this" ? .this : .future
         default:
             throw ToolError("span must be \"this\", \"future\" or \"all\".")
         }
@@ -342,6 +422,12 @@ public final class CalendarTools: ToolProvider {
     private func summary(_ e: EKEvent) -> String {
         var out = "- \(e.title ?? "(untitled)")\n"
         out += "  when: \(dates.describe(start: e.startDate, end: e.endDate, allDay: e.isAllDay))\n"
+        // An event pinned to another zone (lunch "at noon Milwaukee time") is
+        // also shown in that zone, so nobody has to convert.
+        if !e.isAllDay, let tz = e.timeZone, tz.identifier != dates.timeZone.identifier {
+            let there = DateCodec(timeZone: tz)
+            out += "  in its own time zone (\(there.zoneName)): \(there.describe(start: e.startDate, end: e.endDate, allDay: false))\n"
+        }
         out += "  calendar: \(e.calendar.title)\n"
         if let loc = e.location, !loc.isEmpty { out += "  location: \(loc)\n" }
         out += "  eventId: \(e.eventIdentifier ?? "unknown")\n"
@@ -363,6 +449,9 @@ public final class CalendarTools: ToolProvider {
         var s = r.interval == 1 ? "every \(unit)" : "every \(r.interval) \(unit)s"
         if let days = r.daysOfTheWeek, !days.isEmpty {
             s += " on " + days.map { Args.weekdayNames[$0.dayOfTheWeek.rawValue - 1] }.joined(separator: ", ")
+        }
+        if let days = r.daysOfTheMonth, !days.isEmpty {
+            s += " on day " + days.map { "\($0)" }.joined(separator: ", ")
         }
         if let end = r.recurrenceEnd {
             if let d = end.endDate { s += ", until \(dates.day(d))" } else { s += ", \(end.occurrenceCount) times" }
@@ -402,6 +491,8 @@ public final class CalendarTools: ToolProvider {
 /// reported success.
 struct Args {
     static let weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+    /// 90 days. Longer alerts are a mistake, and unbounded ones can overflow.
+    static let maxAlertMinutes = 129_600
 
     let raw: [String: Any]
     let dates: DateCodec
@@ -432,23 +523,24 @@ struct Args {
         return n.boolValue
     }
 
+    private static func wholeNumber(_ v: Any) -> Int? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              n.doubleValue == n.doubleValue.rounded(), abs(n.doubleValue) < 1e15 else { return nil }
+        return n.intValue
+    }
+
     func int(_ key: String) throws -> Int? {
         guard has(key) else { return nil }
-        guard let n = raw[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-              n.doubleValue == n.doubleValue.rounded() else {
-            throw ToolError("\(key) must be a whole number.")
-        }
-        return n.intValue
+        guard let n = Self.wholeNumber(raw[key]!) else { throw ToolError("\(key) must be a whole number.") }
+        return n
     }
 
     func ints(_ key: String) throws -> [Int]? {
         guard has(key) else { return nil }
         guard let arr = raw[key] as? [Any] else { throw ToolError("\(key) must be a list of numbers.") }
         return try arr.map { v in
-            guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else {
-                throw ToolError("\(key) must be a list of whole numbers.")
-            }
-            return n.intValue
+            guard let n = Self.wholeNumber(v) else { throw ToolError("\(key) must be a list of whole numbers.") }
+            return n
         }
     }
 
@@ -458,20 +550,47 @@ struct Args {
         return arr
     }
 
-    func date(_ key: String) throws -> DateInput? {
+    /// A time zone by region name, such as America/Chicago. Abbreviations
+    /// like CST are refused: several zones share them, and they ignore DST.
+    func timeZone(_ key: String) throws -> TimeZone? {
+        guard let s = try string(key)?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if ["utc", "gmt"].contains(s.lowercased()) { return TimeZone(identifier: "UTC") }
+        if let id = TimeZone.knownTimeZoneIdentifiers.first(where: { $0.caseInsensitiveCompare(s) == .orderedSame }),
+           let tz = TimeZone(identifier: id) {
+            return tz
+        }
+        throw ToolError("\(key) \"\(s)\" is not a time zone. Use a region name such as America/Chicago or Europe/Berlin.")
+    }
+
+    func date(_ key: String, in codec: DateCodec? = nil) throws -> DateInput? {
         guard let s = try string(key) else { return nil }
-        guard let d = dates.parse(s) else {
-            throw ToolError("\(key) \"\(s)\" is not a date. Use YYYY-MM-DD or YYYY-MM-DD HH:MM (24-hour, local time).")
+        let codec = codec ?? dates
+        guard let d = codec.parse(s) else {
+            throw ToolError("\(key) \"\(s)\" is not a date. Use YYYY-MM-DD or YYYY-MM-DD HH:MM (24-hour, in \(codec.zoneName)).")
         }
         return d
     }
 
-    /// A query range. A date-only end is inclusive: the whole of that day.
-    func dateRange(startKey: String, endKey: String, required: Bool) throws -> DateInterval {
-        guard let s = try date(startKey) else { throw ToolError("\(startKey) is required.") }
-        let e = try date(endKey) ?? s
-        let start = s.hasTime ? s.date : dates.startOfDay(s.date)
-        let end = e.hasTime ? e.date : dates.addingDays(1, to: dates.startOfDay(e.date))
+    /// A query range, or nil when neither end is given. A date-only end is
+    /// inclusive: the whole of that day. With only an end, the start is
+    /// `startDefaultDaysBeforeEnd` days before it, if that is allowed.
+    func dateRange(startKey: String, endKey: String, startDefaultDaysBeforeEnd: Int? = nil) throws -> DateInterval? {
+        let s = try date(startKey)
+        let e = try date(endKey)
+        if s == nil && e == nil { return nil }
+
+        let end: Date
+        if let e = e ?? s {
+            end = e.hasTime ? e.date : dates.addingDays(1, to: dates.startOfDay(e.date))
+        } else { return nil }
+        let start: Date
+        if let s {
+            start = s.hasTime ? s.date : dates.startOfDay(s.date)
+        } else if let days = startDefaultDaysBeforeEnd {
+            start = dates.addingDays(-days, to: dates.startOfDay(end))
+        } else {
+            throw ToolError("\(startKey) is required.")
+        }
         guard end > start else { throw ToolError("\(endKey) is before \(startKey).") }
         // EventKit silently truncates predicates longer than four years.
         guard end.timeIntervalSince(start) <= 4 * 365 * 86_400 else {
@@ -480,14 +599,31 @@ struct Args {
         return DateInterval(start: start, end: end)
     }
 
+    /// The zones startDate and endDate are read in. nil means local time, and
+    /// endTimeZone defaults to timeZone ("2 to 3pm Chicago time").
+    struct Zones {
+        let start: DateCodec?
+        let end: DateCodec?
+    }
+
+    func eventZones(allDay: Bool) throws -> Zones {
+        let start = try timeZone("timeZone").map { DateCodec(timeZone: $0) }
+        let end = try timeZone("endTimeZone").map { DateCodec(timeZone: $0) } ?? start
+        if allDay && (start != nil || end != nil) {
+            throw ToolError("All-day events have no time zone: they cover the same dates everywhere. Leave out timeZone.")
+        }
+        return Zones(start: start, end: end)
+    }
+
     /// Start and end for a new or edited event.
     ///
     /// All-day: dates are inclusive days, so start == end is a one-day event
     /// (upstream rejected that). Timed: end defaults to one hour after start,
-    /// or keeps the event's existing length when only the start moves.
-    func eventTimes(allDay: Bool, existing: EKEvent?) throws -> (Date, Date) {
-        let s = try date("startDate")
-        let e = try date("endDate")
+    /// or keeps the event's existing length when only the start moves. Moving
+    /// only the start of a multi-day all-day event keeps its number of days.
+    func eventTimes(allDay: Bool, existing: EKEvent?, zones: Zones = Zones(start: nil, end: nil)) throws -> (Date, Date) {
+        let s = try date("startDate", in: zones.start)
+        let e = try date("endDate", in: zones.end)
 
         if allDay {
             guard let firstInput = s ?? existing.map({ DateInput(date: $0.startDate, hasTime: false) }) else {
@@ -497,8 +633,11 @@ struct Args {
             let last: Date
             if let e {
                 last = dates.startOfDay(e.date)
-            } else if let existing, s == nil {
-                last = dates.startOfDay(existing.endDate.addingTimeInterval(-1))
+            } else if let existing, existing.isAllDay {
+                let oldFirst = dates.startOfDay(existing.startDate)
+                let oldLast = dates.startOfDay(existing.endDate.addingTimeInterval(-1))
+                let days = dates.calendar.dateComponents([.day], from: oldFirst, to: oldLast).day ?? 0
+                last = dates.addingDays(max(days, 0), to: first)
             } else {
                 last = first
             }
@@ -513,6 +652,9 @@ struct Args {
         if let e, !e.hasTime {
             throw ToolError("endDate needs a time for a timed event (YYYY-MM-DD HH:MM), or set allDay to true.")
         }
+        if let existing, existing.isAllDay, s == nil {
+            throw ToolError("To turn an all-day event into a timed one, give startDate with a time.")
+        }
         guard let start = s?.date ?? existing?.startDate else { throw ToolError("startDate is required.") }
 
         let end: Date
@@ -525,6 +667,78 @@ struct Args {
         }
         guard end > start else { throw ToolError("The event must end after it starts.") }
         return (start, end)
+    }
+
+    /// New times for a whole series (span "all"), which EventKit stores on its
+    /// first occurrence. Taking startDate literally there would move the
+    /// series' start and erase every occurrence before it, so:
+    ///
+    /// - with occurrenceStart, the change is a shift from that occurrence,
+    ///   applied to the whole series ("move them all a day later");
+    /// - without it, only the time of day changes, on every occurrence
+    ///   ("all my standups are at 9:30 now").
+    func seriesTimes(base: EKEvent, reference: EKEvent?, zones: Zones) throws -> ((Date, Date), String) {
+        let s = try date("startDate", in: zones.start)
+        let e = try date("endDate", in: zones.end)
+        let length: TimeInterval = base.endDate.timeIntervalSince(base.startDate)
+
+        if let reference {
+            var start: Date = base.startDate
+            var end: Date = base.endDate
+            if base.isAllDay {
+                let cal = dates.calendar
+                if let s {
+                    let shift = cal.dateComponents([.day], from: dates.startOfDay(reference.startDate), to: dates.startOfDay(s.date)).day ?? 0
+                    start = dates.addingDays(shift, to: start)
+                    end = dates.addingDays(shift, to: end)
+                }
+                if let e {
+                    let refLast = dates.startOfDay(reference.endDate.addingTimeInterval(-1))
+                    let extra = cal.dateComponents([.day], from: refLast, to: dates.startOfDay(e.date)).day ?? 0
+                    end = dates.addingDays(extra, to: end)
+                }
+            } else {
+                if let s { start = base.startDate.addingTimeInterval(s.date.timeIntervalSince(reference.startDate)) }
+                switch (s, e) {
+                case let (s?, e?): end = start.addingTimeInterval(e.date.timeIntervalSince(s.date))
+                case let (nil, e?): end = base.endDate.addingTimeInterval(e.date.timeIntervalSince(reference.endDate))
+                default: end = start.addingTimeInterval(length)
+                }
+            }
+            guard end > start else { throw ToolError("The event must end after it starts.") }
+            if !dates.calendar.isDate(start, inSameDayAs: base.startDate), let rule = base.recurrenceRules?.first,
+               !(rule.daysOfTheWeek ?? []).isEmpty || !(rule.daysOfTheMonth ?? []).isEmpty {
+                throw ToolError("""
+                    This series repeats on set days, so moving it to other days means changing the \
+                    pattern: pass recurrenceFrequency with new recurrenceWeekdays or recurrenceDaysOfMonth.
+                    """)
+            }
+            return ((start, end), "")
+        }
+
+        if base.isAllDay {
+            throw ToolError("""
+                To move an all-day series to other days, pass occurrenceStart for the occurrence \
+                you are moving, and the series moves by the same amount.
+                """)
+        }
+        // Time of day only, on the series' own first date.
+        func sameDay(as day: Date, at input: DateInput, _ codec: DateCodec?) -> Date {
+            let cal = (codec ?? dates).calendar
+            let t = cal.dateComponents([.hour, .minute, .second], from: input.date)
+            return cal.date(bySettingHour: t.hour ?? 0, minute: t.minute ?? 0, second: t.second ?? 0, of: day) ?? day
+        }
+        let start: Date = s.map { sameDay(as: base.startDate, at: $0, zones.start) } ?? base.startDate
+        var end: Date
+        if let e, let s {
+            end = start.addingTimeInterval(e.date.timeIntervalSince(s.date))
+        } else if let e {
+            end = sameDay(as: base.endDate, at: e, zones.end)
+        } else {
+            end = start.addingTimeInterval(length)
+        }
+        if end <= start { end = dates.addingDays(1, to: end) }
+        return ((start, end), "Note: only the time of day was changed, on every occurrence. To move the whole series to other days, pass occurrenceStart for the occurrence you are moving.\n\n")
     }
 
     func calendars(in store: EKEventStore) throws -> [EKCalendar]? {
@@ -601,8 +815,10 @@ struct Args {
     func alerts() throws -> [EKAlarm]? {
         guard let minutes = try ints("alertMinutesBefore") else { return nil }
         return try minutes.map { m in
-            guard m >= 0 else { throw ToolError("alertMinutesBefore values must be 0 or more.") }
-            return EKAlarm(relativeOffset: TimeInterval(-m * 60))
+            guard (0...Self.maxAlertMinutes).contains(m) else {
+                throw ToolError("alertMinutesBefore values must be between 0 and \(Self.maxAlertMinutes) (90 days).")
+            }
+            return EKAlarm(relativeOffset: -Double(m) * 60)
         }
     }
 }

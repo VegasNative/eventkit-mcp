@@ -8,9 +8,9 @@ Claude sees.
   permission: calendars. The kernel blocks network access and blocks reading or writing your files,
   even if the code tried. `scripts/verify-sandbox.sh` proves this on each build.
 - **No dependencies.** Foundation and EventKit only, so there is no third-party code to trust.
-- **Can't contact anyone.** It does not add attendees or send invitations. One caveat: deleting
-  an event that *already* has other attendees may make the calendar service notify them, and the
-  tool tells Claude to confirm first.
+- **Can't invite anyone.** It does not add attendees or send invitations. One caveat: changing
+  or deleting an event that *already* has other attendees may make the calendar service (iCloud,
+  Google, Exchange) send them an update, so the tools tell Claude to confirm with you first.
 
 Apple doesn't publish an MCP server for Calendar. This is a reviewed fork of
 [alexchambers/calendar-mcp](https://github.com/alexchambers/calendar-mcp) (MIT), chosen because
@@ -22,8 +22,8 @@ unsafe behaviour, but did find several bugs that would make edits land on the wr
 
 Requires an Apple silicon Mac (M1 or later) on macOS 13 Ventura or later.
 
-1. Open the **[latest release](https://github.com/VegasNative/eventkit-mcp/releases/latest)** while
-   signed into GitHub and download `eventkit-mcp-<version>.mcpb`.
+1. Open the **[latest release](https://github.com/VegasNative/eventkit-mcp/releases/latest)** and
+   download `eventkit-mcp-<version>.mcpb`.
 2. Double-click it. Claude Desktop opens and offers to install the extension: accept.
 3. Ask Claude something like "what's on my calendar this week?". The first time, macOS asks
    whether **Claude** may access your calendars. Choose **Full Access**: "Add Events Only" can't
@@ -37,7 +37,7 @@ than Claude. Either way, Full Access.)
 update itself, on purpose: a new version should only arrive after someone has tested it.
 
 **If macOS blocks the binary** ("can't be opened" or "unidentified developer"), that is because
-it is ad-hoc signed, not notarized. The file was downloaded or AirDropped, so it carries a
+it is ad-hoc signed, not notarized. The file was downloaded, so it carries a
 quarantine flag. Clear it on the `.mcpb` before installing:
 
 ```bash
@@ -63,12 +63,20 @@ and restart Claude Desktop. Claude Code: `claude mcp add calendar -s user /absol
 Plain requests work. Some examples:
 
 - "What's on my calendar this week?" or "Am I free Thursday afternoon?"
-- "Add dinner with Alex on Friday at 7."
+- "Add dinner with Madeleine on Friday at 7."
 - "Move my dentist appointment to Tuesday at 2pm."
 - "I can't make yoga next Monday. Take just that one off." Only that occurrence goes; the rest
   of the series stays.
 - "Starting next month, my Tuesday standup moves to 9:30." Changes that occurrence and every
   later one; earlier ones stay put.
+- "All my standups are at 9:30 now." Changes the time on every occurrence, past ones included,
+  without moving the series' dates.
+- "I'll be in Milwaukee: add lunch with Kenzie Tuesday at noon Milwaukee time." Stored as noon
+  Central, and shown correctly wherever you are.
+- "Block out my flight Friday, leaving Seattle at noon and landing at 7pm Central." One event,
+  with the start and end each in their own zone; the conversion, daylight saving included, is
+  done by macOS, not by Claude's arithmetic.
+- "What does my Wednesday look like in Milwaukee time?"
 - "Make book club repeat every other Wednesday" or "on the 15th of every month." (Patterns like
   "the first Wednesday of the month" aren't supported yet.)
 - "Find anything about the school play." Searches titles, locations and notes.
@@ -89,12 +97,22 @@ asks first. "Clear my week" will not empty your week without a yes.
 | `calendar_update_event` | Change only the fields given |
 | `calendar_delete_event` | Delete |
 
-Dates in are local time: `2026-12-17` or `2026-12-17 14:30`, or ISO 8601 with an offset. Dates
-out are ISO 8601 with the offset and the weekday.
+Dates in are the Mac's local time unless a `timeZone` is given: `2026-12-17` or
+`2026-12-17 14:30`, or ISO 8601 with an offset. Dates out are ISO 8601 with the offset and the
+weekday, and every reply starts by naming the zone it uses. The server re-reads the Mac's time
+zone on every call, so travelling doesn't need a restart.
+
+**Time zones.** `timeZone` (and `endTimeZone`, for travel) take region names such as
+`America/Chicago`, not abbreviations like CST, which are ambiguous and ignore daylight saving.
+An event created in another zone keeps it, and listings show it in both. All-day events have no
+zone: they cover the same dates everywhere.
 
 **Repeating events.** Every occurrence of a series shares one `eventId`, so edits and deletes on
 a repeating event must say which: `span` is `this` or `future` (with the `occurrenceStart` shown
-in the listing), or `all` for the whole series. The server refuses to guess.
+in the listing), or `all` for the whole series. The server refuses to guess. With `all`, a new
+start changes only the time of day, so the series keeps its history; to move the whole series
+to other days, also pass the `occurrenceStart` of the occurrence being moved, and every
+occurrence shifts by the same amount.
 
 ## Troubleshooting
 
@@ -121,7 +139,7 @@ open an issue with the request you made.
 Needs the Xcode command line tools (Swift 5.9 or later).
 
 ```bash
-swift test                     # 34 tests, none touch your real calendar
+swift test                     # 42 tests, none touch your real calendar
 swift build -c release         # .build/release/eventkit-mcp (unsandboxed dev build)
 scripts/package-mcpb.sh        # tests, sandboxed arm64 build, sandbox check, dist/*.mcpb
 scripts/verify-sandbox.sh      # the sandbox check on its own
@@ -144,13 +162,13 @@ The dev build from `swift build` is **not** sandboxed. Only the packaged binary 
    calendar, and the results are checked in EventKit. This catches Claude picking the wrong
    event, occurrence or scope, which the live test cannot. It needs a token from
    `claude setup-token`, read from 1Password (`EK_CLAUDE_TOKEN_REF`); see the script's header.
-   About two minutes for seven scenarios. Claude Code stands in for Claude Desktop, so this
+   About three minutes for eleven scenarios. Claude Code stands in for Claude Desktop, so this
    narrows step 5 but does not replace it.
 4. Publish as a **pre-release** on GitHub with the `.mcpb` attached.
 5. Once per release with a visible change, check by hand what the scripts can't: double-click
    install in Claude Desktop, any Gatekeeper prompt, the calendar permission prompt, and a few
    real requests ("what's on Thursday", "move just next week's yoga to 6", "delete lunch with
-   Pat", which should prompt a confirmation). Use a VM window (`tart run <vm>`) or a spare
+   Kenzie", which should prompt a confirmation). Use a VM window (`tart run <vm>`) or a spare
    account, not your own calendars.
 6. Mark the release as latest.
 

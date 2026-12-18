@@ -12,16 +12,19 @@ trap 'rm -rf "$work"' EXIT
 
 sed 's/io.github.vegasnative.eventkit-mcp/io.github.vegasnative.sandbox-probe/' Resources/Info.plist > "$work/Info.plist"
 swiftc -O scripts/sandbox-probe/probe.swift -o "$work/probe" \
-    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$work/Info.plist" 2>/dev/null
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$work/Info.plist" \
+    || { echo "FAIL: could not build the sandbox probe (see the compiler output above)" >&2; exit 1; }
 cp "$work/probe" "$work/probe-sandboxed"
 codesign -f -s - --identifier io.github.vegasnative.sandbox-probe \
-    --entitlements mcpb/eventkit-mcp.entitlements "$work/probe-sandboxed" 2>/dev/null
+    --entitlements mcpb/eventkit-mcp.entitlements "$work/probe-sandboxed" \
+    || { echo "FAIL: could not sign the sandbox probe" >&2; exit 1; }
 
 echo "== Without sandbox (expect ALLOWED / READABLE)"
 "$work/probe" || true
 echo
 echo "== With the server's sandbox (expect BLOCKED / blocked)"
-out=$("$work/probe-sandboxed")
+out=$("$work/probe-sandboxed") \
+    || { echo "FAIL: the sandboxed probe did not run (exit $?). The check itself is broken, not proven." >&2; exit 1; }
 echo "$out"
 echo
 

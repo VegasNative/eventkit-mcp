@@ -6,7 +6,7 @@ public struct DateInput: Equatable {
     public let hasTime: Bool
 }
 
-/// Parses and formats dates in one fixed time zone (the user's, by default).
+/// Parses and formats dates in one time zone (the Mac's, by default).
 ///
 /// Input is lenient: `2026-12-17`, `2026-12-17 14:30`, `2026-12-17T14:30`,
 /// with optional seconds, or full ISO 8601 with an offset. Output is always
@@ -71,6 +71,11 @@ public struct DateCodec {
 
     public func day(_ d: Date) -> String {
         formatter("yyyy-MM-dd").string(from: d)
+    }
+
+    /// "America/Chicago (UTC-06:00)": the region name plus today's offset.
+    public var zoneName: String {
+        "\(timeZone.identifier) (UTC\(formatter("xxx").string(from: Date())))"
     }
 
     public func weekday(_ d: Date) -> String {
